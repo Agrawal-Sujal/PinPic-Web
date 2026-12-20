@@ -283,14 +283,35 @@ export const syncEngine = {
     const isCancelledOrLoggedOut = () =>
       isSyncCancelled || !localStorage.getItem('pinpic_jwt_token');
 
-    const reconcileBatch = async (table, snapshot, { isDelete = false, isPhoto = false } = {}) => {
+    const reconcileBatch = async (
+      table,
+      snapshot,
+      { isDelete = false, isPhoto = false, idMappings = [] } = {}
+    ) => {
       if (snapshot.size === 0) return;
-      await db.transaction('rw', [table], async () => {
+
+      const globalIdByLocalId = new Map();
+      for (const mapping of idMappings || []) {
+        if (mapping?.localId != null && mapping?.globalId) {
+          const numericId = Number(mapping.localId);
+          if (!Number.isNaN(numericId)) {
+            globalIdByLocalId.set(numericId, mapping.globalId);
+          }
+        }
+      }
+
+      const globalIdField = isPhoto ? 'globalPhotoId' : 'globalClusterId';
+      const tablesToLock = !isPhoto && !isDelete ? [table, db.photos] : [table];
+      const mappedLocalPhotoIds = new Set();
+
+      await db.transaction('rw', tablesToLock, async () => {
         for (const [localId, snapshotVersion] of snapshot.entries()) {
           const current = await table.get(localId);
           if (!current) continue;
 
+          const mappedGlobalId = globalIdByLocalId.get(Number(localId));
           const currentVersion = Number(current.localVersion) || 0;
+
           if (currentVersion === snapshotVersion) {
             if (isDelete) {
               if (isPhoto) {
@@ -299,13 +320,34 @@ export const syncEngine = {
               }
               await table.delete(localId);
             } else {
-              await table.update(localId, { syncStatus: 'SYNCED' });
+              const patch = { syncStatus: 'SYNCED' };
+              if (mappedGlobalId) {
+                patch[globalIdField] = mappedGlobalId;
+              }
+              await table.update(localId, patch);
+            }
+          } else if (!isDelete && mappedGlobalId) {
+            // User edited the row during push: save the assigned globalId
+            // while keeping syncStatus as 'PENDING' so retry performs an UPDATE.
+            await table.update(localId, { [globalIdField]: mappedGlobalId });
+          }
+
+          if (!isDelete && mappedGlobalId) {
+            if (isPhoto) {
+              mappedLocalPhotoIds.add(Number(localId));
+            } else {
+              // Propagate newly assigned globalClusterId to local photos in this cluster
+              // without modifying their localVersion or syncStatus.
+              await db.photos
+                .where('clusterId')
+                .equals(Number(localId))
+                .modify({ globalClusterId: mappedGlobalId });
             }
           }
-          // If currentVersion !== snapshotVersion, user edited the row during push;
-          // leave syncStatus as 'PENDING' so it is picked up in the next cycle.
         }
       });
+
+      return mappedLocalPhotoIds;
     };
 
     // Stage 1: Clusters add/update
@@ -330,6 +372,7 @@ export const syncEngine = {
         }
 
         clustersToSend.push({
+          localId: String(cluster.localClusterId),
           globalClusterId: cluster.globalClusterId || null,
           location: cluster.location
             ? {
@@ -349,12 +392,17 @@ export const syncEngine = {
       }
 
       console.log(`[SyncEngine] Stage 1: Pushing ${clustersToSend.length} cluster upsert(s)...`);
-      await syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] });
-      await reconcileBatch(db.clusters, snapshot, { isDelete: false, isPhoto: false });
+      const pushRes = await syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] });
+      await reconcileBatch(db.clusters, snapshot, {
+        isDelete: false,
+        isPhoto: false,
+        idMappings: pushRes?.clusterIdMappings || [],
+      });
     }
 
     // Stage 2: Photos add/update
     const skippedPhotoIds = new Set();
+    const clustersNeedingThumbnailSync = new Set();
     while (!isCancelledOrLoggedOut()) {
       const pendingPhotos = await db.photos
         .where('syncStatus')
@@ -413,6 +461,7 @@ export const syncEngine = {
 
         snapshot.set(localId, Number(photo.localVersion) || 0);
         photosToSend.push({
+          localId: String(localId),
           globalPhotoId: photo.globalPhotoId || null,
           globalClusterId,
           name: photo.photoName,
@@ -437,8 +486,45 @@ export const syncEngine = {
       }
 
       console.log(`[SyncEngine] Stage 2: Pushing ${photosToSend.length} photo upsert(s)...`);
-      await syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend });
-      await reconcileBatch(db.photos, snapshot, { isDelete: false, isPhoto: true });
+      const pushRes = await syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend });
+      const mappedLocalPhotoIds = await reconcileBatch(db.photos, snapshot, {
+        isDelete: false,
+        isPhoto: true,
+        idMappings: pushRes?.photoIdMappings || [],
+      });
+
+      if (mappedLocalPhotoIds?.size > 0) {
+        for (const mappedPhotoId of mappedLocalPhotoIds) {
+          const photo = await db.photos.get(mappedPhotoId);
+          if (!photo?.clusterId) continue;
+          const cluster = await db.clusters.get(photo.clusterId);
+          if (cluster && !cluster.isDeleted && cluster.globalClusterId && Number(cluster.thumbnailId) === mappedPhotoId) {
+            clustersNeedingThumbnailSync.add(cluster.localClusterId);
+          }
+        }
+      }
+    }
+
+    // Follow-up: sync thumbnailPhotoGlobalId for clusters whose thumbnail photo just received a globalPhotoId
+    if (!isCancelledOrLoggedOut() && clustersNeedingThumbnailSync.size > 0) {
+      const thumbnailUpdates = [];
+      for (const localClusterId of clustersNeedingThumbnailSync) {
+        const cluster = await db.clusters.get(localClusterId);
+        if (!cluster || cluster.isDeleted || !cluster.globalClusterId || !cluster.thumbnailId) continue;
+        const thumbPhoto = await db.photos.get(cluster.thumbnailId);
+        if (!thumbPhoto?.globalPhotoId) continue;
+        thumbnailUpdates.push({
+          localId: String(cluster.localClusterId),
+          globalClusterId: cluster.globalClusterId,
+          thumbnailPhotoGlobalId: thumbPhoto.globalPhotoId,
+          isDeleted: false,
+        });
+      }
+
+      if (thumbnailUpdates.length > 0) {
+        console.log(`[SyncEngine] Syncing thumbnailPhotoGlobalId for ${thumbnailUpdates.length} cluster(s)...`);
+        await syncApi.pushMutations({ deviceId, clusters: thumbnailUpdates, photos: [] });
+      }
     }
 
     // Stage 3: Photos delete

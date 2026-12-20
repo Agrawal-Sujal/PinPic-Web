@@ -211,7 +211,7 @@ export const localPhotoRepository = {
       const { downloadUrl, ...cleanData } = photoData || {};
       localId = await db.photos.add({
         ...cleanData,
-        globalPhotoId: cleanData.globalPhotoId || crypto.randomUUID(),
+        globalPhotoId: cleanData.globalPhotoId || null,
         fileBlob: cleanData.file || cleanData.fileBlob || null,
         s3Key: cleanData.s3Key || null,
         visibility: cleanData.visibility || 'PRIVATE',
@@ -234,7 +234,7 @@ export const localPhotoRepository = {
 
     await db.transaction('rw', [db.clusters], async () => {
       localId = await db.clusters.add({
-        globalClusterId: clusterData.globalClusterId || crypto.randomUUID(),
+        globalClusterId: clusterData.globalClusterId || null,
         location: clusterData.location || null,
         thumbnailId: clusterData.thumbnailId || null,
         photoCount: clusterData.photoCount || 0,
@@ -264,7 +264,7 @@ export const localPhotoRepository = {
       const isPublic = visibility === 'PUBLIC';
       const isFriends = visibility === 'FRIENDS';
       const isPrivate = visibility === 'PRIVATE';
-      const globalClusterId = crypto.randomUUID();
+      const globalClusterId = null;
 
       clusterLocalId = await db.clusters.add({
         globalClusterId,
@@ -281,7 +281,7 @@ export const localPhotoRepository = {
       for (let i = 0; i < photos.length; i++) {
         const p = photos[i];
         const photoLocalId = await db.photos.add({
-          globalPhotoId: p.globalPhotoId || crypto.randomUUID(),
+          globalPhotoId: p.globalPhotoId || null,
           photoName: p.name || p.file?.name || `Photo ${i + 1}`,
           clusterId: clusterLocalId,
           globalClusterId,
@@ -378,9 +378,8 @@ export const localPhotoRepository = {
             const isFriends = visibility === 'FRIENDS';
             const isPrivate = visibility === 'PRIVATE';
 
-            const globalClusterId = crypto.randomUUID();
             const clusterId = await db.clusters.add({
-              globalClusterId,
+              globalClusterId: null,
               location,
               photoCount: 1,
               visibility,
@@ -390,12 +389,11 @@ export const localPhotoRepository = {
               ...NEW_LOCAL_SYNC_FIELDS,
             });
 
-            const globalPhotoId = crypto.randomUUID();
             const photoId = await db.photos.add({
-              globalPhotoId,
+              globalPhotoId: null,
               photoName,
               clusterId,
-              globalClusterId,
+              globalClusterId: null,
               userId: userId || 'unknown',
               takenAt,
               editedAt: now,
@@ -415,9 +413,8 @@ export const localPhotoRepository = {
         } else {
           // Photo does not have location: save directly without cluster
           await db.transaction('rw', [db.photos], async () => {
-            const globalPhotoId = crypto.randomUUID();
             const photoId = await db.photos.add({
-              globalPhotoId,
+              globalPhotoId: null,
               photoName,
               clusterId: null,
               globalClusterId: null,
