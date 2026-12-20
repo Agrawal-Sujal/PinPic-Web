@@ -38,6 +38,17 @@ export const clearBlobUrlCache = () => {
   blobUrlCache.clear();
 };
 
+const NEW_LOCAL_SYNC_FIELDS = {
+  localVersion: 1,
+  syncStatus: 'PENDING',
+};
+
+const withPendingVersion = (existing, patch = {}) => ({
+  ...patch,
+  localVersion: (Number(existing?.localVersion) || 0) + 1,
+  syncStatus: 'PENDING',
+});
+
 /**
  * Helper to resolve photo display URL:
  * Prefers local fileBlob ObjectURL (cached in IndexedDB) -> downloadUrl (from cloud) -> previewUrl
@@ -190,30 +201,23 @@ export const localPhotoRepository = {
   },
 
   /**
-   * Save a single photo and queue an ADD sync operation
+   * Save a single photo and mark it pending for sync
    */
   savePhoto: async (photoData) => {
     const now = new Date().toISOString();
     let localId;
 
-    await db.transaction('rw', [db.photos, db.syncOperations], async () => {
+    await db.transaction('rw', [db.photos], async () => {
       const { downloadUrl, ...cleanData } = photoData || {};
       localId = await db.photos.add({
         ...cleanData,
+        globalPhotoId: cleanData.globalPhotoId || crypto.randomUUID(),
         fileBlob: cleanData.file || cleanData.fileBlob || null,
         s3Key: cleanData.s3Key || null,
         visibility: cleanData.visibility || 'PRIVATE',
         takenAt: cleanData.takenAt || now,
         editedAt: cleanData.editedAt || now,
-      });
-
-      await db.syncOperations.add({
-        operationId: crypto.randomUUID(),
-        entityType: 'PHOTOS',
-        entityId: String(localId),
-        operation: 'ADD',
-        status: 'PENDING',
-        createdAt: now,
+        ...NEW_LOCAL_SYNC_FIELDS,
       });
     });
 
@@ -223,14 +227,14 @@ export const localPhotoRepository = {
   },
 
   /**
-   * Save a cluster and queue an ADD sync operation
+   * Save a cluster and mark it pending for sync
    */
   saveCluster: async (clusterData) => {
-    const now = new Date().toISOString();
     let localId;
 
-    await db.transaction('rw', [db.clusters, db.syncOperations], async () => {
+    await db.transaction('rw', [db.clusters], async () => {
       localId = await db.clusters.add({
+        globalClusterId: clusterData.globalClusterId || crypto.randomUUID(),
         location: clusterData.location || null,
         thumbnailId: clusterData.thumbnailId || null,
         photoCount: clusterData.photoCount || 0,
@@ -238,15 +242,7 @@ export const localPhotoRepository = {
         publicPhotoCount: clusterData.publicPhotoCount || 0,
         privatePhotoCount: clusterData.privatePhotoCount || 0,
         friendPhotoCount: clusterData.friendPhotoCount || 0,
-      });
-
-      await db.syncOperations.add({
-        operationId: crypto.randomUUID(),
-        entityType: 'CLUSTER',
-        entityId: String(localId),
-        operation: 'ADD',
-        status: 'PENDING',
-        createdAt: now,
+        ...NEW_LOCAL_SYNC_FIELDS,
       });
     });
 
@@ -263,36 +259,32 @@ export const localPhotoRepository = {
     let clusterLocalId;
     const insertedPhotoIds = [];
 
-    await db.transaction('rw', [db.photos, db.clusters, db.syncOperations], async () => {
+    await db.transaction('rw', [db.photos, db.clusters], async () => {
       // 1. Create cluster
       const isPublic = visibility === 'PUBLIC';
       const isFriends = visibility === 'FRIENDS';
       const isPrivate = visibility === 'PRIVATE';
+      const globalClusterId = crypto.randomUUID();
 
       clusterLocalId = await db.clusters.add({
+        globalClusterId,
         location,
         photoCount: photos.length,
         visibility,
         publicPhotoCount: isPublic ? photos.length : 0,
         friendPhotoCount: isFriends ? photos.length : 0,
         privatePhotoCount: isPrivate ? photos.length : 0,
-      });
-
-      await db.syncOperations.add({
-        operationId: crypto.randomUUID(),
-        entityType: 'CLUSTER',
-        entityId: String(clusterLocalId),
-        operation: 'ADD',
-        status: 'PENDING',
-        createdAt: now,
+        ...NEW_LOCAL_SYNC_FIELDS,
       });
 
       // 2. Insert photos linked to cluster
       for (let i = 0; i < photos.length; i++) {
         const p = photos[i];
         const photoLocalId = await db.photos.add({
+          globalPhotoId: p.globalPhotoId || crypto.randomUUID(),
           photoName: p.name || p.file?.name || `Photo ${i + 1}`,
           clusterId: clusterLocalId,
+          globalClusterId,
           userId: userId || 'unknown',
           takenAt: p.takenAt || dateStr || now,
           editedAt: now,
@@ -301,18 +293,10 @@ export const localPhotoRepository = {
           fileBlob: p.file || p.fileBlob || null,
           previewUrl: p.previewUrl || null,
           s3Key: p.s3Key || null,
+          ...NEW_LOCAL_SYNC_FIELDS,
         });
 
         insertedPhotoIds.push(photoLocalId);
-
-        await db.syncOperations.add({
-          operationId: crypto.randomUUID(),
-          entityType: 'PHOTOS',
-          entityId: String(photoLocalId),
-          operation: 'ADD',
-          status: 'PENDING',
-          createdAt: now,
-        });
       }
 
       // 3. Set cluster thumbnail to first photo
@@ -386,10 +370,10 @@ export const localPhotoRepository = {
         const photoName = file.name ? file.name.replace(/\.[^/.]+$/, '') : `Photo ${index + 1}`;
         const previewUrl = URL.createObjectURL(file);
 
-        // 3. Database persistence with sync operation queue
+        // 3. Database persistence marked pending for sync
         if (location) {
           // Photo has location: create 1-photo cluster and link photo (matching Android ImportPhotosUseCase)
-          await db.transaction('rw', [db.photos, db.clusters, db.syncOperations], async () => {
+          await db.transaction('rw', [db.photos, db.clusters], async () => {
             const isPublic = visibility === 'PUBLIC';
             const isFriends = visibility === 'FRIENDS';
             const isPrivate = visibility === 'PRIVATE';
@@ -403,15 +387,7 @@ export const localPhotoRepository = {
               publicPhotoCount: isPublic ? 1 : 0,
               friendPhotoCount: isFriends ? 1 : 0,
               privatePhotoCount: isPrivate ? 1 : 0,
-            });
-
-            await db.syncOperations.add({
-              operationId: crypto.randomUUID(),
-              entityType: 'CLUSTER',
-              entityId: String(clusterId),
-              operation: 'ADD',
-              status: 'PENDING',
-              createdAt: now,
+              ...NEW_LOCAL_SYNC_FIELDS,
             });
 
             const globalPhotoId = crypto.randomUUID();
@@ -428,25 +404,17 @@ export const localPhotoRepository = {
               fileBlob: file,
               previewUrl,
               s3Key: null,
+              ...NEW_LOCAL_SYNC_FIELDS,
             });
 
             await db.clusters.update(clusterId, { thumbnailId: photoId });
-
-            await db.syncOperations.add({
-              operationId: crypto.randomUUID(),
-              entityType: 'PHOTOS',
-              entityId: String(photoId),
-              operation: 'ADD',
-              status: 'PENDING',
-              createdAt: now,
-            });
 
             insertedPhotoIds.push(photoId);
             pinnedCount += 1;
           });
         } else {
           // Photo does not have location: save directly without cluster
-          await db.transaction('rw', [db.photos, db.syncOperations], async () => {
+          await db.transaction('rw', [db.photos], async () => {
             const globalPhotoId = crypto.randomUUID();
             const photoId = await db.photos.add({
               globalPhotoId,
@@ -461,15 +429,7 @@ export const localPhotoRepository = {
               fileBlob: file,
               previewUrl,
               s3Key: null,
-            });
-
-            await db.syncOperations.add({
-              operationId: crypto.randomUUID(),
-              entityType: 'PHOTOS',
-              entityId: String(photoId),
-              operation: 'ADD',
-              status: 'PENDING',
-              createdAt: now,
+              ...NEW_LOCAL_SYNC_FIELDS,
             });
 
             insertedPhotoIds.push(photoId);
@@ -500,7 +460,7 @@ export const localPhotoRepository = {
     if (!photoIds || photoIds.length === 0) return true;
     const now = new Date().toISOString();
 
-    await db.transaction('rw', [db.photos, db.clusters, db.syncOperations], async () => {
+    await db.transaction('rw', [db.photos, db.clusters], async () => {
       // Find all matching local photos
       const numIds = photoIds.map(Number).filter((n) => !isNaN(n));
       const photos = await db.photos.where('localPhotoId').anyOf(numIds).toArray();
@@ -512,21 +472,15 @@ export const localPhotoRepository = {
       const affectedClusterIds = new Set();
 
       for (const photo of allPhotos) {
-        await db.photos.update(photo.localPhotoId, {
-          visibility: newVisibility,
-          editedAt: now,
-        });
+        await db.photos.update(
+          photo.localPhotoId,
+          withPendingVersion(photo, {
+            visibility: newVisibility,
+            editedAt: now,
+          })
+        );
 
         if (photo.clusterId) affectedClusterIds.add(photo.clusterId);
-
-        await db.syncOperations.add({
-          operationId: crypto.randomUUID(),
-          entityType: 'PHOTOS',
-          entityId: String(photo.localPhotoId),
-          operation: 'UPDATE',
-          status: 'PENDING',
-          createdAt: now,
-        });
       }
 
       // Recalculate cluster visibility and counts for all affected clusters
@@ -543,22 +497,16 @@ export const localPhotoRepository = {
         const calculatedVisibility =
           publicCount > 0 ? 'PUBLIC' : friendCount > 0 ? 'FRIENDS' : 'PRIVATE';
 
-        await db.clusters.update(clusterId, {
-          visibility: calculatedVisibility,
-          photoCount: clusterPhotos.length,
-          publicPhotoCount: publicCount,
-          friendPhotoCount: friendCount,
-          privatePhotoCount: privateCount,
-        });
-
-        await db.syncOperations.add({
-          operationId: crypto.randomUUID(),
-          entityType: 'CLUSTER',
-          entityId: String(clusterId),
-          operation: 'UPDATE',
-          status: 'PENDING',
-          createdAt: now,
-        });
+        await db.clusters.update(
+          clusterId,
+          withPendingVersion(cluster, {
+            visibility: calculatedVisibility,
+            photoCount: clusterPhotos.length,
+            publicPhotoCount: publicCount,
+            friendPhotoCount: friendCount,
+            privatePhotoCount: privateCount,
+          })
+        );
       }
     });
 
@@ -574,9 +522,8 @@ export const localPhotoRepository = {
    */
   deletePhotos: async (photoIds) => {
     if (!photoIds || photoIds.length === 0) return true;
-    const now = new Date().toISOString();
 
-    await db.transaction('rw', [db.photos, db.clusters, db.syncOperations], async () => {
+    await db.transaction('rw', [db.photos, db.clusters], async () => {
       const numIds = photoIds.map(Number).filter((n) => !isNaN(n));
       const photos = await db.photos.where('localPhotoId').anyOf(numIds).toArray();
       const stringIdPhotos = await db.photos.where('globalPhotoId').anyOf(photoIds).toArray();
@@ -589,16 +536,6 @@ export const localPhotoRepository = {
       for (const photo of allPhotos) {
         if (photo.clusterId) affectedClusterIds.add(photo.clusterId);
 
-        // Queue DELETE operation
-        await db.syncOperations.add({
-          operationId: crypto.randomUUID(),
-          entityType: 'PHOTOS',
-          entityId: String(photo.localPhotoId),
-          operation: 'DELETE',
-          status: 'PENDING',
-          createdAt: now,
-        });
-
         // Revoke any temporary object URL and release memory
         if (photo.localPhotoId) revokeBlobUrl(photo.localPhotoId);
         if (photo.globalPhotoId) revokeBlobUrl(photo.globalPhotoId);
@@ -610,27 +547,25 @@ export const localPhotoRepository = {
 
         // Soft delete photo locally (preserves record until synced to backend)
         // Immediately release fileBlob from IndexedDB to free local storage
-        await db.photos.update(photo.localPhotoId, { isDeleted: true, fileBlob: null });
+        await db.photos.update(
+          photo.localPhotoId,
+          withPendingVersion(photo, { isDeleted: true, fileBlob: null })
+        );
       }
 
       // Cleanup affected clusters
       for (const clusterId of affectedClusterIds) {
         const allPhotosInCluster = await db.photos.where('clusterId').equals(clusterId).toArray();
         const remainingPhotos = allPhotosInCluster.filter((p) => !p.isDeleted);
+        const cluster = await db.clusters.get(clusterId);
+        if (!cluster) continue;
 
         if (remainingPhotos.length === 0) {
-          const cluster = await db.clusters.get(clusterId);
-          if (cluster?.globalClusterId) {
-            // Queue DELETE for cluster and mark as soft-deleted
-            await db.syncOperations.add({
-              operationId: crypto.randomUUID(),
-              entityType: 'CLUSTER',
-              entityId: String(clusterId),
-              operation: 'DELETE',
-              status: 'PENDING',
-              createdAt: now,
-            });
-            await db.clusters.update(clusterId, { isDeleted: true });
+          if (cluster.globalClusterId) {
+            await db.clusters.update(
+              clusterId,
+              withPendingVersion(cluster, { isDeleted: true })
+            );
           } else {
             // Never synced to cloud, safe to remove immediately
             await db.clusters.delete(clusterId);
@@ -643,23 +578,17 @@ export const localPhotoRepository = {
           const calculatedVisibility =
             publicCount > 0 ? 'PUBLIC' : friendCount > 0 ? 'FRIENDS' : 'PRIVATE';
 
-          await db.clusters.update(clusterId, {
-            photoCount: remainingPhotos.length,
-            publicPhotoCount: publicCount,
-            friendPhotoCount: friendCount,
-            privatePhotoCount: privateCount,
-            visibility: calculatedVisibility,
-            thumbnailId: remainingPhotos[0].localPhotoId,
-          });
-
-          await db.syncOperations.add({
-            operationId: crypto.randomUUID(),
-            entityType: 'CLUSTER',
-            entityId: String(clusterId),
-            operation: 'UPDATE',
-            status: 'PENDING',
-            createdAt: now,
-          });
+          await db.clusters.update(
+            clusterId,
+            withPendingVersion(cluster, {
+              photoCount: remainingPhotos.length,
+              publicPhotoCount: publicCount,
+              friendPhotoCount: friendCount,
+              privatePhotoCount: privateCount,
+              visibility: calculatedVisibility,
+              thumbnailId: remainingPhotos[0].localPhotoId,
+            })
+          );
         }
       }
     });

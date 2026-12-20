@@ -4,7 +4,6 @@ import { photoApi } from '../api/photoApi';
 import { userApi } from '../api/userApi';
 import { deviceService } from '../services/deviceService';
 import { notifyRepositoryChanged, revokeBlobUrl } from '../data/localPhotoRepository';
-import { selectNextPendingOperation } from './syncOperationOrder';
 
 let isSyncRunning = false;
 let isSyncCancelled = false;
@@ -143,6 +142,8 @@ export const syncEngine = {
                 publicPhotoCount: c.publicPhotoCount || 0,
                 privatePhotoCount: c.privatePhotoCount || 0,
                 friendPhotoCount: c.friendPhotoCount || 0,
+                localVersion: 0,
+                syncStatus: 'SYNCED',
               });
               if (globalCId) {
                 clusterMap.set(globalCId, localCId);
@@ -178,6 +179,8 @@ export const syncEngine = {
                   location: p.location || clusterLocationMap.get(globalCId) || null,
                   photoCount: 1,
                   visibility: p.visibility || 'PRIVATE',
+                  localVersion: 0,
+                  syncStatus: 'SYNCED',
                 });
                 clusterMap.set(globalCId, clusterLocalId);
               }
@@ -194,6 +197,8 @@ export const syncEngine = {
                 location: p.location || (globalCId ? clusterLocationMap.get(globalCId) : null) || null,
                 visibility: p.visibility || 'PUBLIC',
                 fileBlob: null,
+                localVersion: 0,
+                syncStatus: 'SYNCED',
               });
 
               const dlUrl = p.downloadUrl || p.photoUrl;
@@ -227,6 +232,8 @@ export const syncEngine = {
                       location: p.location || c.location || null,
                       visibility: p.visibility || c.visibility || 'PUBLIC',
                       fileBlob: null,
+                      localVersion: 0,
+                      syncStatus: 'SYNCED',
                     });
                     const dlUrl = p.downloadUrl || p.photoUrl;
                     if (dlUrl) {
@@ -263,204 +270,245 @@ export const syncEngine = {
   },
 
   /**
-   * Phase 1: Push pending local operations to backend /api/sync/push
-   * Uses sequential batchSize = 50 (matching Android SyncWorker) so that
-   * CLUSTER operations complete and populate globalClusterId before dependent PHOTOS sync.
+   * Phase 1: Push pending local changes to backend /api/sync/push in 4 ordered stages:
+   *   1. Clusters add/update
+   *   2. Photos add/update
+   *   3. Photos delete
+   *   4. Clusters delete
+   * Each batch sends at most 50 entries and snapshots localVersion so concurrent
+   * local edits stay PENDING instead of being marked SYNCED or deleted.
    */
   pushLocalChanges: async (deviceId) => {
-    // Retry any previously failed operations
-    await db.syncOperations
-      .where('status')
-      .equals('FAILED')
-      .modify({ status: 'PENDING' })
-      .catch(() => {});
+    const BATCH_SIZE = 50;
+    const isCancelledOrLoggedOut = () =>
+      isSyncCancelled || !localStorage.getItem('pinpic_jwt_token');
 
-    const batchSize = 50;
+    const reconcileBatch = async (table, snapshot, { isDelete = false, isPhoto = false } = {}) => {
+      if (snapshot.size === 0) return;
+      await db.transaction('rw', [table], async () => {
+        for (const [localId, snapshotVersion] of snapshot.entries()) {
+          const current = await table.get(localId);
+          if (!current) continue;
 
-    while (true) {
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) {
-        console.log('[SyncEngine] Push cancelled due to logout/unauthorized.');
-        break;
-      }
+          const currentVersion = Number(current.localVersion) || 0;
+          if (currentVersion === snapshotVersion) {
+            if (isDelete) {
+              if (isPhoto) {
+                revokeBlobUrl(localId);
+                if (current.globalPhotoId) revokeBlobUrl(current.globalPhotoId);
+              }
+              await table.delete(localId);
+            } else {
+              await table.update(localId, { syncStatus: 'SYNCED' });
+            }
+          }
+          // If currentVersion !== snapshotVersion, user edited the row during push;
+          // leave syncStatus as 'PENDING' so it is picked up in the next cycle.
+        }
+      });
+    };
 
-      const allPendingOps = await db.syncOperations
-        .where('status')
+    // Stage 1: Clusters add/update
+    while (!isCancelledOrLoggedOut()) {
+      const pendingClusters = await db.clusters
+        .where('syncStatus')
         .equals('PENDING')
         .toArray();
+      const batch = pendingClusters.filter((c) => !c.isDeleted).slice(0, BATCH_SIZE);
+      if (batch.length === 0) break;
 
-      const nextOp = await selectNextPendingOperation(allPendingOps, {
-        getPhoto: (id) => db.photos.get(id),
-        getCluster: (id) => db.clusters.get(id),
-      });
+      const snapshot = new Map();
+      const clustersToSend = [];
 
-      const pendingBatch = nextOp ? [nextOp].slice(0, batchSize) : [];
+      for (const cluster of batch) {
+        snapshot.set(cluster.localClusterId, Number(cluster.localVersion) || 0);
 
-      if (pendingBatch.length === 0) {
-        console.log('[SyncEngine] All pending push operations processed.');
-        break;
+        let thumbGlobalId = null;
+        if (cluster.thumbnailId) {
+          const thumbPhoto = await db.photos.get(cluster.thumbnailId);
+          thumbGlobalId = thumbPhoto?.globalPhotoId || null;
+        }
+
+        clustersToSend.push({
+          globalClusterId: cluster.globalClusterId || null,
+          location: cluster.location
+            ? {
+                latitude: cluster.location.latitude,
+                longitude: cluster.location.longitude,
+                locationName: cluster.location.locationName,
+              }
+            : null,
+          thumbnailPhotoGlobalId: thumbGlobalId,
+          photoCount: cluster.photoCount || 0,
+          visibility: cluster.visibility || 'PRIVATE',
+          publicPhotoCount: cluster.publicPhotoCount || 0,
+          privatePhotoCount: cluster.privatePhotoCount || 0,
+          friendPhotoCount: cluster.friendPhotoCount || 0,
+          isDeleted: false,
+        });
       }
 
-      console.log(`[SyncEngine] Processing pending operation ${pendingBatch[0].operationId} (${pendingBatch[0].entityType} ${pendingBatch[0].operation})...`);
-      const clustersToSend = [];
+      console.log(`[SyncEngine] Stage 1: Pushing ${clustersToSend.length} cluster upsert(s)...`);
+      await syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] });
+      await reconcileBatch(db.clusters, snapshot, { isDelete: false, isPhoto: false });
+    }
+
+    // Stage 2: Photos add/update
+    const skippedPhotoIds = new Set();
+    while (!isCancelledOrLoggedOut()) {
+      const pendingPhotos = await db.photos
+        .where('syncStatus')
+        .equals('PENDING')
+        .toArray();
+      const batch = pendingPhotos
+        .filter((p) => !p.isDeleted && !skippedPhotoIds.has(p.localPhotoId))
+        .slice(0, BATCH_SIZE);
+      if (batch.length === 0) break;
+
+      const snapshot = new Map();
       const photosToSend = [];
 
-      for (const op of pendingBatch) {
-        const localId = Number(op.entityId);
+      for (const photo of batch) {
+        const localId = photo.localPhotoId;
+        let s3Key = photo.s3Key;
+        let fileBlob = photo.fileBlob;
 
-        if (op.entityType === 'CLUSTER') {
-          if (op.operation === 'ADD' || op.operation === 'UPDATE') {
-            const cluster = await db.clusters.get(localId);
-            if (!cluster) {
-              await db.syncOperations.update(op.operationId, { status: 'COMPLETED' });
-              continue;
-            }
-
-            let thumbGlobalId = null;
-            if (cluster.thumbnailId) {
-              const thumbPhoto = await db.photos.get(cluster.thumbnailId);
-              thumbGlobalId = thumbPhoto?.globalPhotoId || null;
-            }
-
-            clustersToSend.push({
-              globalClusterId: cluster.globalClusterId || null,
-              location: cluster.location
-                ? {
-                    latitude: cluster.location.latitude,
-                    longitude: cluster.location.longitude,
-                    locationName: cluster.location.locationName,
-                  }
-                : null,
-              thumbnailPhotoGlobalId: thumbGlobalId,
-              photoCount: cluster.photoCount || 0,
-              visibility: cluster.visibility || 'PRIVATE',
-              publicPhotoCount: cluster.publicPhotoCount || 0,
-              privatePhotoCount: cluster.privatePhotoCount || 0,
-              friendPhotoCount: cluster.friendPhotoCount || 0,
-              isDeleted: false,
-            });
-          } else if (op.operation === 'DELETE') {
-            const cluster = await db.clusters.get(localId);
-            const globalClusterId = cluster?.globalClusterId;
-            if (!globalClusterId) {
-              if (cluster) await db.clusters.delete(localId);
-              await db.syncOperations.update(op.operationId, { status: 'COMPLETED' });
-              continue;
-            }
-
-            clustersToSend.push({
-              globalClusterId,
-              isDeleted: true,
-            });
-          }
-        } else if (op.entityType === 'PHOTOS') {
-          if (op.operation === 'ADD' || op.operation === 'UPDATE') {
-            const photo = await db.photos.get(localId);
-            if (!photo || photo.isDeleted) {
-              await db.syncOperations.update(op.operationId, { status: 'COMPLETED' });
-              continue;
-            }
-
-            let s3Key = photo.s3Key;
-            let fileBlob = photo.fileBlob;
-
-            if (!s3Key && !fileBlob && photo.previewUrl?.startsWith('blob:')) {
-              try {
-                const blobRes = await fetch(photo.previewUrl);
-                fileBlob = await blobRes.blob();
-              } catch (e) {
-                console.warn('[SyncEngine] Could not recover blob from previewUrl:', e);
-              }
-            }
-
-            if (!s3Key && fileBlob) {
-              try {
-                console.log(`[SyncEngine] Initiating presigned S3 upload for photo ${localId} (${photo.photoName})...`);
-                const initRes = await photoApi.initiateUpload(photo.photoName || 'photo.jpg');
-                if (!initRes?.presignedUrl || !initRes?.s3Key) {
-                  throw new Error('Invalid presigned upload response from server');
-                }
-
-                await photoApi.uploadToS3(initRes.presignedUrl, fileBlob);
-                s3Key = initRes.s3Key;
-
-                await db.photos.update(localId, { s3Key });
-                console.log(`[SyncEngine] S3 upload successful for photo ${localId}, s3Key: ${s3Key}`);
-              } catch (err) {
-                console.error(`[SyncEngine] S3 upload failed for photo ${localId}:`, err);
-                break;
-              }
-            }
-
-            let globalClusterId = photo.globalClusterId || null;
-            if (photo.clusterId) {
-              const cluster = await db.clusters.get(photo.clusterId);
-              globalClusterId = cluster?.globalClusterId || globalClusterId;
-            }
-
-            photosToSend.push({
-              globalPhotoId: photo.globalPhotoId || null,
-              globalClusterId,
-              name: photo.photoName,
-              s3Key,
-              takenAt: photo.takenAt,
-              editedAt: photo.editedAt,
-              location: photo.location
-                ? {
-                    latitude: photo.location.latitude,
-                    longitude: photo.location.longitude,
-                    locationName: photo.location.locationName,
-                  }
-                : null,
-              visibility: photo.visibility || 'PRIVATE',
-              size: fileBlob?.size || null,
-              isDeleted: false,
-            });
-          } else if (op.operation === 'DELETE') {
-            const photo = await db.photos.get(localId);
-            const globalPhotoId = photo?.globalPhotoId;
-            if (!globalPhotoId) {
-              revokeBlobUrl(localId);
-              if (photo) await db.photos.delete(localId);
-              await db.syncOperations.update(op.operationId, { status: 'COMPLETED' });
-              continue;
-            }
-
-            photosToSend.push({
-              globalPhotoId,
-              isDeleted: true,
-            });
+        if (!s3Key && !fileBlob && photo.previewUrl?.startsWith('blob:')) {
+          try {
+            const blobRes = await fetch(photo.previewUrl);
+            fileBlob = await blobRes.blob();
+          } catch (e) {
+            console.warn('[SyncEngine] Could not recover blob from previewUrl:', e);
           }
         }
+
+        if (!s3Key && fileBlob) {
+          try {
+            console.log(`[SyncEngine] Initiating presigned S3 upload for photo ${localId} (${photo.photoName})...`);
+            const initRes = await photoApi.initiateUpload(photo.photoName || 'photo.jpg');
+            if (!initRes?.presignedUrl || !initRes?.s3Key) {
+              throw new Error('Invalid presigned upload response from server');
+            }
+
+            await photoApi.uploadToS3(initRes.presignedUrl, fileBlob);
+            s3Key = initRes.s3Key;
+
+            // Update s3Key WITHOUT bumping localVersion or changing syncStatus
+            await db.photos.update(localId, { s3Key });
+            console.log(`[SyncEngine] S3 upload successful for photo ${localId}, s3Key: ${s3Key}`);
+          } catch (err) {
+            console.error(`[SyncEngine] S3 upload failed for photo ${localId}:`, err);
+            skippedPhotoIds.add(localId);
+            continue;
+          }
+        }
+
+        if (isCancelledOrLoggedOut()) return;
+
+        let globalClusterId = photo.globalClusterId || null;
+        if (photo.clusterId) {
+          const cluster = await db.clusters.get(photo.clusterId);
+          globalClusterId = cluster?.globalClusterId || globalClusterId;
+        }
+
+        snapshot.set(localId, Number(photo.localVersion) || 0);
+        photosToSend.push({
+          globalPhotoId: photo.globalPhotoId || null,
+          globalClusterId,
+          name: photo.photoName,
+          s3Key,
+          takenAt: photo.takenAt,
+          editedAt: photo.editedAt,
+          location: photo.location
+            ? {
+                latitude: photo.location.latitude,
+                longitude: photo.location.longitude,
+                locationName: photo.location.locationName,
+              }
+            : null,
+          visibility: photo.visibility || 'PRIVATE',
+          size: fileBlob?.size || null,
+          isDeleted: false,
+        });
       }
 
-      if (clustersToSend.length === 0 && photosToSend.length === 0) {
-        const currentOp = await db.syncOperations.get(pendingBatch[0].operationId);
-        if (currentOp?.status === 'COMPLETED') {
+      if (photosToSend.length === 0) {
+        continue;
+      }
+
+      console.log(`[SyncEngine] Stage 2: Pushing ${photosToSend.length} photo upsert(s)...`);
+      await syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend });
+      await reconcileBatch(db.photos, snapshot, { isDelete: false, isPhoto: true });
+    }
+
+    // Stage 3: Photos delete
+    while (!isCancelledOrLoggedOut()) {
+      const pendingPhotos = await db.photos
+        .where('syncStatus')
+        .equals('PENDING')
+        .toArray();
+      const batch = pendingPhotos.filter((p) => Boolean(p.isDeleted)).slice(0, BATCH_SIZE);
+      if (batch.length === 0) break;
+
+      const snapshot = new Map();
+      const photosToSend = [];
+
+      for (const photo of batch) {
+        const localId = photo.localPhotoId;
+        if (!photo.globalPhotoId) {
+          revokeBlobUrl(localId);
+          await db.photos.delete(localId);
           continue;
         }
-        break;
+
+        snapshot.set(localId, Number(photo.localVersion) || 0);
+        photosToSend.push({
+          globalPhotoId: photo.globalPhotoId,
+          isDeleted: true,
+        });
       }
 
-      console.log(`[SyncEngine] Dispatching push mutations to /api/sync/push (${clustersToSend.length} clusters, ${photosToSend.length} photos)...`);
-      await syncApi.pushMutations({
-        deviceId,
-        clusters: clustersToSend,
-        photos: photosToSend,
-      });
+      if (photosToSend.length === 0) continue;
 
-      for (const op of pendingBatch) {
-        const localEntityId = Number(op.entityId);
-        const isDelete = op.operation === 'DELETE';
-
-        if (op.entityType === 'CLUSTER' && isDelete) {
-          await db.clusters.delete(localEntityId);
-        } else if (op.entityType === 'PHOTOS' && isDelete) {
-          revokeBlobUrl(localEntityId);
-          await db.photos.delete(localEntityId);
-        }
-        await db.syncOperations.update(op.operationId, { status: 'COMPLETED' });
-      }
+      console.log(`[SyncEngine] Stage 3: Pushing ${photosToSend.length} photo delete(s)...`);
+      await syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend });
+      await reconcileBatch(db.photos, snapshot, { isDelete: true, isPhoto: true });
     }
+
+    // Stage 4: Clusters delete
+    while (!isCancelledOrLoggedOut()) {
+      const pendingClusters = await db.clusters
+        .where('syncStatus')
+        .equals('PENDING')
+        .toArray();
+      const batch = pendingClusters.filter((c) => Boolean(c.isDeleted)).slice(0, BATCH_SIZE);
+      if (batch.length === 0) break;
+
+      const snapshot = new Map();
+      const clustersToSend = [];
+
+      for (const cluster of batch) {
+        const localId = cluster.localClusterId;
+        if (!cluster.globalClusterId) {
+          await db.clusters.delete(localId);
+          continue;
+        }
+
+        snapshot.set(localId, Number(cluster.localVersion) || 0);
+        clustersToSend.push({
+          globalClusterId: cluster.globalClusterId,
+          isDeleted: true,
+        });
+      }
+
+      if (clustersToSend.length === 0) continue;
+
+      console.log(`[SyncEngine] Stage 4: Pushing ${clustersToSend.length} cluster delete(s)...`);
+      await syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] });
+      await reconcileBatch(db.clusters, snapshot, { isDelete: true, isPhoto: false });
+    }
+
+    console.log('[SyncEngine] All pending push stages completed.');
   },
 
   /**
@@ -556,10 +604,21 @@ export const syncEngine = {
 
             let localClusterId;
             if (existing) {
-              await db.clusters.update(existing.localClusterId, clusterData);
+              if (existing.syncStatus === 'PENDING') {
+                await db.clusters.update(existing.localClusterId, { revision: c.revision });
+              } else {
+                await db.clusters.update(existing.localClusterId, {
+                  ...clusterData,
+                  syncStatus: 'SYNCED',
+                });
+              }
               localClusterId = existing.localClusterId;
             } else {
-              localClusterId = await db.clusters.add(clusterData);
+              localClusterId = await db.clusters.add({
+                ...clusterData,
+                localVersion: 0,
+                syncStatus: 'SYNCED',
+              });
             }
             anyChangesApplied = true;
 
@@ -607,21 +666,24 @@ export const syncEngine = {
               const updates = {
                 revision: p.revision,
               };
-              if (p.name && existing.photoName !== p.name) updates.photoName = p.name;
-              if (p.clusterId && existing.globalClusterId !== p.clusterId) {
-                updates.globalClusterId = p.clusterId;
-                updates.clusterId = clusterLocalId;
+              if (existing.syncStatus !== 'PENDING') {
+                if (p.name && existing.photoName !== p.name) updates.photoName = p.name;
+                if (p.clusterId && existing.globalClusterId !== p.clusterId) {
+                  updates.globalClusterId = p.clusterId;
+                  updates.clusterId = clusterLocalId;
+                }
+                if (p.location) updates.location = p.location;
+                if (p.visibility && existing.visibility !== p.visibility) updates.visibility = p.visibility;
+                if (p.s3Key && existing.s3Key !== p.s3Key) updates.s3Key = p.s3Key;
+                if (existing.downloadUrl) updates.downloadUrl = undefined;
+                if (blob) {
+                  updates.fileBlob = blob;
+                  revokeBlobUrl(existing.localPhotoId);
+                  revokeBlobUrl(existing.globalPhotoId);
+                }
+                if (p.editedAt) updates.editedAt = p.editedAt;
+                updates.syncStatus = 'SYNCED';
               }
-              if (p.location) updates.location = p.location;
-              if (p.visibility && existing.visibility !== p.visibility) updates.visibility = p.visibility;
-              if (p.s3Key && existing.s3Key !== p.s3Key) updates.s3Key = p.s3Key;
-              if (existing.downloadUrl) updates.downloadUrl = undefined;
-              if (blob) {
-                updates.fileBlob = blob;
-                revokeBlobUrl(existing.localPhotoId);
-                revokeBlobUrl(existing.globalPhotoId);
-              }
-              if (p.editedAt) updates.editedAt = p.editedAt;
 
               await db.photos.update(existing.localPhotoId, updates);
               anyChangesApplied = true;
@@ -639,6 +701,8 @@ export const syncEngine = {
                 visibility: p.visibility || 'PRIVATE',
                 fileBlob: blob || null,
                 revision: p.revision,
+                localVersion: 0,
+                syncStatus: 'SYNCED',
               });
               anyChangesApplied = true;
             }
@@ -744,6 +808,8 @@ export const syncEngine = {
               location: p.location || clusterLocationMap.get(globalCId) || null,
               photoCount: 1,
               visibility: p.visibility || 'PRIVATE',
+              localVersion: 0,
+              syncStatus: 'SYNCED',
             });
           } else {
             localCId = localCluster.localClusterId;
