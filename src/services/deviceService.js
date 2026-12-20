@@ -32,7 +32,7 @@ export const deviceService = {
         userId: userId || undefined,
       });
 
-      const newDeviceId = res?.deviceId;
+      const newDeviceId = res?.deviceId != null ? String(res.deviceId) : null;
       if (newDeviceId) {
         await setSyncMetadata('deviceId', newDeviceId);
         localStorage.setItem(DEVICE_ID_KEY, newDeviceId);
