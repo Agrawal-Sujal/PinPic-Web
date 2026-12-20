@@ -295,7 +295,13 @@ export const syncEngine = {
         if (mapping?.localId != null && mapping?.globalId != null) {
           const numericId = Number(mapping.localId);
           if (!Number.isNaN(numericId)) {
-            globalIdByLocalId.set(numericId, String(mapping.globalId));
+            const globalId =
+              typeof mapping.globalId === 'number'
+                ? mapping.globalId
+                : /^\d+$/.test(String(mapping.globalId))
+                  ? Number(mapping.globalId)
+                  : mapping.globalId;
+            globalIdByLocalId.set(numericId, globalId);
           }
         }
       }
