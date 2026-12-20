@@ -41,6 +41,62 @@ db.version(6).stores({
   collections: 'id, type, title, *photoIds, createdAt, updatedAt, isDeleted',
 });
 
+db.version(7)
+  .stores({
+    photos:
+      '++localPhotoId, globalPhotoId, clusterId, globalClusterId, userId, visibility, takenAt, revision, isDeleted, syncStatus',
+    clusters:
+      '++localClusterId, globalClusterId, visibility, revision, isDeleted, syncStatus',
+    syncOperations: null,
+    syncMetadata: 'key',
+    settings: 'key',
+    collections: 'id, type, title, *photoIds, createdAt, updatedAt, isDeleted',
+  })
+  .upgrade(async (tx) => {
+    const pendingPhotoIds = new Set();
+    const pendingClusterIds = new Set();
+
+    try {
+      const oldOps = await tx.table('syncOperations').toArray();
+      for (const op of oldOps) {
+        if (op.status === 'PENDING' || op.status === 'FAILED') {
+          const id = Number(op.entityId);
+          if (Number.isNaN(id)) continue;
+          if (op.entityType === 'PHOTOS') pendingPhotoIds.add(id);
+          if (op.entityType === 'CLUSTER') pendingClusterIds.add(id);
+        }
+      }
+    } catch (_) {
+      // syncOperations table may not exist or may already be empty
+    }
+
+    await tx
+      .table('photos')
+      .toCollection()
+      .modify((photo) => {
+        if (pendingPhotoIds.has(photo.localPhotoId)) {
+          photo.localVersion = Math.max(Number(photo.localVersion) || 0, 1);
+          photo.syncStatus = 'PENDING';
+        } else {
+          photo.localVersion = Number(photo.localVersion) || 0;
+          photo.syncStatus = photo.syncStatus || 'SYNCED';
+        }
+      });
+
+    await tx
+      .table('clusters')
+      .toCollection()
+      .modify((cluster) => {
+        if (pendingClusterIds.has(cluster.localClusterId)) {
+          cluster.localVersion = Math.max(Number(cluster.localVersion) || 0, 1);
+          cluster.syncStatus = 'PENDING';
+        } else {
+          cluster.localVersion = Number(cluster.localVersion) || 0;
+          cluster.syncStatus = cluster.syncStatus || 'SYNCED';
+        }
+      });
+  });
+
 export const CLUSTER_RADIUS_SETTING_KEY = 'clusterRadius';
 
 /**
@@ -108,7 +164,7 @@ export const clearLocalDatabase = async () => {
     const tableList =
       db.tables?.length > 0
         ? db.tables
-        : [db.photos, db.clusters, db.syncOperations, db.syncMetadata, db.settings].filter(Boolean);
+        : [db.photos, db.clusters, db.syncMetadata, db.settings].filter(Boolean);
 
     await Promise.all(
       tableList.map(async (table) => {
