@@ -32,11 +32,14 @@ export const deviceService = {
         userId: userId || undefined,
       });
 
-      const newDeviceId = res?.deviceId;
-      if (newDeviceId) {
-        await setSyncMetadata('deviceId', newDeviceId);
-        localStorage.setItem(DEVICE_ID_KEY, newDeviceId);
-        return newDeviceId;
+      const newDeviceId = res?.deviceId != null ? res.deviceId : null;
+      if (newDeviceId != null) {
+        const normalizedId = Number.isInteger(Number(newDeviceId)) && String(newDeviceId).trim() !== ''
+          ? Number(newDeviceId)
+          : newDeviceId;
+        await setSyncMetadata('deviceId', normalizedId);
+        localStorage.setItem(DEVICE_ID_KEY, normalizedId);
+        return normalizedId;
       }
     } catch (err) {
       console.warn('Failed to register device with backend:', err);

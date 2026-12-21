@@ -292,10 +292,16 @@ export const syncEngine = {
 
       const globalIdByLocalId = new Map();
       for (const mapping of idMappings || []) {
-        if (mapping?.localId != null && mapping?.globalId) {
+        if (mapping?.localId != null && mapping?.globalId != null) {
           const numericId = Number(mapping.localId);
           if (!Number.isNaN(numericId)) {
-            globalIdByLocalId.set(numericId, mapping.globalId);
+            const globalId =
+              typeof mapping.globalId === 'number'
+                ? mapping.globalId
+                : /^\d+$/.test(String(mapping.globalId))
+                  ? Number(mapping.globalId)
+                  : mapping.globalId;
+            globalIdByLocalId.set(numericId, globalId);
           }
         }
       }
