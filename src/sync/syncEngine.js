@@ -1,7 +1,6 @@
 import db, { getSyncMetadata, setSyncMetadata } from '../db/appDatabase';
 import { syncApi } from '../api/syncApi';
 import { photoApi } from '../api/photoApi';
-import { userApi } from '../api/userApi';
 import { deviceService } from '../services/deviceService';
 import { notifyRepositoryChanged, revokeBlobUrl } from '../data/localPhotoRepository';
 
@@ -64,10 +63,6 @@ export const syncEngine = {
       const deviceId = await deviceService.getOrRegisterDeviceId(userId);
       if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
 
-      // Optional initial bootstrap if local DB is completely empty
-      await syncEngine.bootstrapIfEmpty(userId);
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
-
       // Purge any legacy downloadUrls from local IndexedDB to avoid stale expired links
       await db.photos
         .filter((p) => Boolean(p.downloadUrl))
@@ -80,10 +75,6 @@ export const syncEngine = {
 
       // Phase 2: Pull phase
       await syncEngine.pullCloudChanges(deviceId, userId);
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
-
-      // Phase 3: Reconciliation check for any unclustered or desynced photos
-      await syncEngine.reconcileUnclusteredPhotos(userId);
       if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
 
       // Phase 4: Download and cache image binary Blobs into IndexedDB for any cloud photos
@@ -100,172 +91,6 @@ export const syncEngine = {
       return false;
     } finally {
       isSyncRunning = false;
-    }
-  },
-
-  /**
-   * If database is brand new and empty, seed it from cloud user API
-   */
-  bootstrapIfEmpty: async (userId) => {
-    if (!userId || isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return;
-    try {
-      const photoCount = await db.photos.count();
-      const lastOpId = await getSyncMetadata('lastSyncedOperationId', 0);
-
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return;
-
-      if (photoCount === 0 && Number(lastOpId) === 0) {
-        console.log('[SyncEngine] Local database empty. Bootstrapping user data from cloud...');
-        const [cloudClusters, cloudPhotos] = await Promise.all([
-          userApi.getUserClusters(userId).catch(() => []),
-          userApi.getUserPhotos(userId).catch(() => []),
-        ]);
-
-        if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return;
-
-        if (cloudClusters?.length > 0 || cloudPhotos?.length > 0) {
-          await db.transaction('rw', [db.photos, db.clusters], async () => {
-            const clusterMap = new Map(); // globalClusterId -> localClusterId
-            const photoToClusterGlobalMap = new Map(); // globalPhotoId -> globalClusterId
-            const clusterLocationMap = new Map();
-
-            // 1. Insert clusters
-            for (const c of cloudClusters || []) {
-              const globalCId = c.clusterId || c.globalClusterId;
-              if (globalCId && c.location) clusterLocationMap.set(globalCId, c.location);
-
-              const localCId = await db.clusters.add({
-                globalClusterId: globalCId,
-                location: c.location,
-                photoCount: c.photoCount || (c.photos ? c.photos.length : 0),
-                visibility: c.visibility || 'PUBLIC',
-                publicPhotoCount: c.publicPhotoCount || 0,
-                privatePhotoCount: c.privatePhotoCount || 0,
-                friendPhotoCount: c.friendPhotoCount || 0,
-                localVersion: 0,
-                syncStatus: 'SYNCED',
-              });
-              if (globalCId) {
-                clusterMap.set(globalCId, localCId);
-              }
-
-              // Index photos contained directly inside this cluster
-              if (Array.isArray(c.photos)) {
-                for (const cp of c.photos) {
-                  const pid = cp.photoId || cp.id;
-                  if (pid && globalCId) {
-                    photoToClusterGlobalMap.set(pid, globalCId);
-                  }
-                }
-              }
-            }
-
-            // 2. Insert photos with proper cluster resolution
-            const processedPhotoIds = new Set();
-            const insertedClusterThumbnails = new Map(); // localCId -> first inserted localPhotoId
-            const bootstrapPhotoUrlMap = new Map(); // localPhotoId -> in-memory downloadUrl
-
-            for (const p of cloudPhotos || []) {
-              const pid = p.photoId || p.id;
-              if (!pid) continue;
-              processedPhotoIds.add(pid);
-
-              const globalCId = p.clusterId || photoToClusterGlobalMap.get(pid) || null;
-              let clusterLocalId = globalCId ? clusterMap.get(globalCId) || null : null;
-
-              if (globalCId && !clusterLocalId) {
-                clusterLocalId = await db.clusters.add({
-                  globalClusterId: globalCId,
-                  location: p.location || clusterLocationMap.get(globalCId) || null,
-                  photoCount: 1,
-                  visibility: p.visibility || 'PRIVATE',
-                  localVersion: 0,
-                  syncStatus: 'SYNCED',
-                });
-                clusterMap.set(globalCId, clusterLocalId);
-              }
-
-              const localPhotoId = await db.photos.add({
-                globalPhotoId: pid,
-                clusterId: clusterLocalId,
-                globalClusterId: globalCId,
-                userId: userId,
-                photoName: p.name || 'Photo',
-                s3Key: p.s3Key || null,
-                takenAt: p.takenAt || new Date().toISOString(),
-                editedAt: p.editedAt || new Date().toISOString(),
-                location: p.location || (globalCId ? clusterLocationMap.get(globalCId) : null) || null,
-                visibility: p.visibility || 'PUBLIC',
-                fileBlob: null,
-                localVersion: 0,
-                syncStatus: 'SYNCED',
-              });
-
-              const dlUrl = p.downloadUrl || p.photoUrl;
-              if (dlUrl) {
-                bootstrapPhotoUrlMap.set(localPhotoId, dlUrl);
-              }
-
-              if (clusterLocalId && !insertedClusterThumbnails.has(clusterLocalId)) {
-                insertedClusterThumbnails.set(clusterLocalId, localPhotoId);
-              }
-            }
-
-            // 3. Insert any photos from cloudClusters not already inserted
-            for (const c of cloudClusters || []) {
-              const globalCId = c.clusterId || c.globalClusterId;
-              const localCId = globalCId ? clusterMap.get(globalCId) : null;
-              if (Array.isArray(c.photos)) {
-                for (const p of c.photos) {
-                  const pid = p.photoId || p.id;
-                  if (pid && !processedPhotoIds.has(pid)) {
-                    processedPhotoIds.add(pid);
-                    const localPhotoId = await db.photos.add({
-                      globalPhotoId: pid,
-                      clusterId: localCId,
-                      globalClusterId: globalCId,
-                      userId: userId,
-                      photoName: p.name || 'Photo',
-                      s3Key: p.s3Key || null,
-                      takenAt: p.takenAt || new Date().toISOString(),
-                      editedAt: p.editedAt || new Date().toISOString(),
-                      location: p.location || c.location || null,
-                      visibility: p.visibility || c.visibility || 'PUBLIC',
-                      fileBlob: null,
-                      localVersion: 0,
-                      syncStatus: 'SYNCED',
-                    });
-                    const dlUrl = p.downloadUrl || p.photoUrl;
-                    if (dlUrl) {
-                      bootstrapPhotoUrlMap.set(localPhotoId, dlUrl);
-                    }
-                    if (localCId && !insertedClusterThumbnails.has(localCId)) {
-                      insertedClusterThumbnails.set(localCId, localPhotoId);
-                    }
-                  }
-                }
-              }
-            }
-
-            // 4. Update cluster thumbnail IDs
-            for (const [localCId, thumbPhotoId] of insertedClusterThumbnails.entries()) {
-              await db.clusters.update(localCId, { thumbnailId: thumbPhotoId });
-            }
-          });
-
-          console.log(
-            `[SyncEngine] Bootstrapped ${cloudClusters?.length || 0} clusters and ${cloudPhotos?.length || 0} photos.`
-          );
-          notifyRepositoryChanged();
-
-          // Background cache image blobs for bootstrapped photos into IndexedDB
-          syncEngine.cachePendingPhotosBlobs(bootstrapPhotoUrlMap).catch((err) => {
-            console.warn('[SyncEngine] Background bootstrap blob caching error:', err);
-          });
-        }
-      }
-    } catch (err) {
-      console.warn('[SyncEngine] Bootstrap warning:', err);
     }
   },
 
@@ -813,115 +638,6 @@ export const syncEngine = {
 
     if (anyChangesApplied) {
       notifyRepositoryChanged();
-    }
-  },
-
-  /**
-   * Phase 3: Self-healing reconciliation for any photos that currently lack a clusterId or globalClusterId
-   */
-  reconcileUnclusteredPhotos: async (userId) => {
-    if (!userId || isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return;
-    try {
-      // Find active photos that have clusterId null OR globalClusterId null
-      const unclustered = await db.photos
-        .filter((p) => !p.isDeleted && (p.clusterId == null || !p.globalClusterId))
-        .toArray();
-
-      if (unclustered.length === 0) return;
-
-      console.log(`[SyncEngine] Found ${unclustered.length} photos needing cluster reconciliation...`);
-
-      // 1. First attempt local linking if globalClusterId or clusterId is already present
-      let remaining = [];
-      for (const p of unclustered) {
-        if (p.globalClusterId && p.clusterId == null) {
-          const cluster = await db.clusters.where('globalClusterId').equals(p.globalClusterId).first();
-          if (cluster) {
-            await db.photos.update(p.localPhotoId, { clusterId: cluster.localClusterId });
-          } else {
-            remaining.push(p);
-          }
-        } else if (p.clusterId != null && !p.globalClusterId) {
-          const cluster = await db.clusters.get(p.clusterId);
-          if (cluster?.globalClusterId) {
-            await db.photos.update(p.localPhotoId, { globalClusterId: cluster.globalClusterId });
-          } else {
-            remaining.push(p);
-          }
-        } else {
-          remaining.push(p);
-        }
-      }
-
-      if (remaining.length === 0) {
-        notifyRepositoryChanged();
-        return;
-      }
-
-      // 2. Fetch fresh user cluster and photo state from cloud to reconcile remaining photos
-      const [cloudClusters, cloudPhotos] = await Promise.all([
-        userApi.getUserClusters(userId).catch(() => []),
-        userApi.getUserPhotos(userId).catch(() => []),
-      ]);
-
-      const photoToClusterGlobalMap = new Map();
-      const clusterLocationMap = new Map();
-
-      for (const c of cloudClusters || []) {
-        const cId = c.clusterId || c.globalClusterId;
-        if (cId && c.location) clusterLocationMap.set(cId, c.location);
-        if (Array.isArray(c.photos)) {
-          for (const cp of c.photos) {
-            const pid = cp.photoId || cp.id;
-            if (pid && cId) photoToClusterGlobalMap.set(pid, cId);
-          }
-        }
-      }
-
-      for (const cp of cloudPhotos || []) {
-        const pid = cp.photoId || cp.id;
-        if (pid && cp.clusterId) {
-          photoToClusterGlobalMap.set(pid, cp.clusterId);
-        }
-      }
-
-      let reconciledCount = 0;
-      for (const p of remaining) {
-        const globalPhotoId = p.globalPhotoId;
-        if (!globalPhotoId) continue;
-
-        const globalCId = photoToClusterGlobalMap.get(globalPhotoId);
-        if (globalCId) {
-          let localCluster = await db.clusters.where('globalClusterId').equals(globalCId).first();
-          let localCId;
-          if (!localCluster) {
-            localCId = await db.clusters.add({
-              globalClusterId: globalCId,
-              location: p.location || clusterLocationMap.get(globalCId) || null,
-              photoCount: 1,
-              visibility: p.visibility || 'PRIVATE',
-              localVersion: 0,
-              syncStatus: 'SYNCED',
-            });
-          } else {
-            localCId = localCluster.localClusterId;
-          }
-
-          await db.photos.update(p.localPhotoId, {
-            clusterId: localCId,
-            globalClusterId: globalCId,
-            location: p.location || clusterLocationMap.get(globalCId) || null,
-          });
-          reconciledCount++;
-        }
-      }
-
-      if (reconciledCount > 0) {
-        console.log(`[SyncEngine] Successfully reconciled ${reconciledCount} photos to their clusters.`);
-        notifyRepositoryChanged();
-      }
-    } catch (err) {
-      console.warn('[SyncEngine] Reconcile warning:', err);
     }
   },
 
