@@ -5,7 +5,6 @@ const SYNC_STATUS_EVENT = 'pinpic_sync_status';
 
 let isSyncing = false;
 let isSyncQueued = false;
-let periodicIntervalId = null;
 let debounceTimeoutId = null;
 let activeUserId = null;
 let listenersAttached = false;
@@ -102,25 +101,12 @@ export const syncScheduler = {
 
     // Run immediate sync on start
     syncScheduler.scheduleSync(resolvedUid);
-
-    // Set recurring sync heartbeat (every 15 seconds)
-    if (!periodicIntervalId && typeof window !== 'undefined') {
-      periodicIntervalId = setInterval(() => {
-        if (!isSyncing && navigator.onLine) {
-          syncScheduler.scheduleSync(getFallbackUserId());
-        }
-      }, 15000);
-    }
   },
 
   /**
    * Stop periodic sync (e.g. on user logout)
    */
   stopPeriodicSync: () => {
-    if (periodicIntervalId) {
-      clearInterval(periodicIntervalId);
-      periodicIntervalId = null;
-    }
     if (debounceTimeoutId) {
       clearTimeout(debounceTimeoutId);
       debounceTimeoutId = null;
