@@ -7,6 +7,7 @@ import { localPhotoRepository } from '../../data/localPhotoRepository';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
 import EditPhotoModal from '../../components/gallery/EditPhotoModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import FollowListModal from '../../components/profile/FollowListModal';
 
 export const ProfilePage = () => {
   const { user, refreshProfile } = useAuth();
@@ -19,6 +20,26 @@ export const ProfilePage = () => {
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [editingPhoto, setEditingPhoto] = useState(null);
+  const [followModalOpen, setFollowModalOpen] = useState(false);
+  const [followModalTab, setFollowModalTab] = useState('followers');
+
+  const profileUserId = profile.id ?? profile.userId ?? user?.id ?? user?.userId;
+
+  const refreshProfileCounts = async () => {
+    try {
+      const updated = await userApi.getProfile();
+      if (updated) setProfile(updated);
+      refreshProfile?.();
+    } catch (err) {
+      console.error('Failed to refresh profile counts:', err);
+    }
+  };
+
+  const openFollowModal = (tab) => {
+    if (!profileUserId) return;
+    setFollowModalTab(tab);
+    setFollowModalOpen(true);
+  };
 
   useEffect(() => {
     const loadProfileAndPhotos = async () => {
@@ -82,18 +103,28 @@ export const ProfilePage = () => {
                 Photos
               </span>
             </div>
-            <div>
+            <button
+              type="button"
+              onClick={() => openFollowModal('followers')}
+              disabled={!profileUserId}
+              className="rounded-xl px-3 py-1 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-60"
+            >
               <span className="block text-lg sm:text-xl font-extrabold">{profile.followerCount || 0}</span>
               <span className="text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark font-medium">
                 Followers
               </span>
-            </div>
-            <div>
+            </button>
+            <button
+              type="button"
+              onClick={() => openFollowModal('following')}
+              disabled={!profileUserId}
+              className="rounded-xl px-3 py-1 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-60"
+            >
               <span className="block text-lg sm:text-xl font-extrabold">{profile.followingCount || 0}</span>
               <span className="text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark font-medium">
                 Following
               </span>
-            </div>
+            </button>
           </div>
         </div>
 
@@ -167,6 +198,16 @@ export const ProfilePage = () => {
         photo={editingPhoto}
         onClose={() => setEditingPhoto(null)}
         onSaved={() => {}}
+      />
+
+      {/* Followers / Following Modal */}
+      <FollowListModal
+        isOpen={followModalOpen}
+        onClose={() => setFollowModalOpen(false)}
+        userId={profileUserId}
+        username={profile.username}
+        initialTab={followModalTab}
+        onCountsChange={refreshProfileCounts}
       />
     </div>
   );
