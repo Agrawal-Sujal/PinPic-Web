@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, ZoomControl, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import {
   X,
@@ -12,6 +12,9 @@ import {
   AlertTriangle,
   Loader2,
   Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  Check,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
@@ -19,6 +22,7 @@ import { useToast } from '../../context/ToastContext';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
 import DatePickerModal from '../map/DatePickerModal';
 import TimePickerModal from '../map/TimePickerModal';
+import LocationSearchBar from '../map/LocationSearchBar';
 
 const editPinIcon = L.divIcon({
   className: 'custom-edit-pin-marker',
@@ -45,14 +49,45 @@ function MiniMapEvents({ onSelectLatLng }) {
   return null;
 }
 
-function MiniMapRecenter({ lat, lng }) {
+function MiniMapRecenter({ lat, lng, flyTarget }) {
   const map = useMap();
   useEffect(() => {
-    if (lat != null && lng != null && !Number.isNaN(lat) && !Number.isNaN(lng)) {
+    if (flyTarget && flyTarget.lat != null && flyTarget.lng != null) {
+      map.flyTo([flyTarget.lat, flyTarget.lng], flyTarget.zoom ?? 14, { duration: 0.7 });
+    }
+  }, [flyTarget, map]);
+
+  useEffect(() => {
+    if (!flyTarget && lat != null && lng != null && !Number.isNaN(lat) && !Number.isNaN(lng)) {
       map.setView([lat, lng], Math.max(map.getZoom(), 11), { animate: true });
     }
-  }, [lat, lng, map]);
+  }, [lat, lng, map, flyTarget]);
+
+  // Ensure Leaflet recalculates tile bounds when toggling expanded view
+  useEffect(() => {
+    const t = setTimeout(() => {
+      map.invalidateSize();
+    }, 150);
+    return () => clearTimeout(t);
+  }, [map]);
+
   return null;
+}
+
+function DraggablePinMarker({ lat, lng, onDragEnd }) {
+  return (
+    <Marker
+      position={[lat, lng]}
+      icon={editPinIcon}
+      draggable={true}
+      eventHandlers={{
+        dragend(e) {
+          const pos = e.target.getLatLng();
+          if (pos) onDragEnd(pos.lat, pos.lng);
+        },
+      }}
+    />
+  );
 }
 
 const formatDateDDMMYYYY = (dateObj) => {
@@ -106,6 +141,8 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [showMap, setShowMap] = useState(false);
+  const [isMapExpanded, setIsMapExpanded] = useState(false);
+  const [flyTarget, setFlyTarget] = useState(null);
 
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [isTimePickerOpen, setIsTimePickerOpen] = useState(false);
@@ -131,6 +168,8 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
       setLocationName(photo.location?.locationName || '');
     }
     setShowMap(false);
+    setIsMapExpanded(false);
+    setFlyTarget(null);
     setErrorMsg('');
   }, [isOpen, photo]);
 
@@ -189,8 +228,123 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
     setLatitude('');
     setLongitude('');
     setLocationName('');
+    setFlyTarget(null);
     setErrorMsg('');
   };
+
+  const handleSearchSelect = (suggestion) => {
+    const lat = Number(suggestion?.latitude);
+    const lng = Number(suggestion?.longitude);
+    if (Number.isNaN(lat) || Number.isNaN(lng)) return;
+
+    setLatitude(lat.toFixed(6));
+    setLongitude(lng.toFixed(6));
+    if (suggestion?.name) {
+      setLocationName(suggestion.name);
+    }
+    setFlyTarget({ lat, lng, zoom: 14, key: Date.now() });
+    setErrorMsg('');
+  };
+
+  const renderMapPicker = (expanded = false) => (
+    <div
+      className={
+        expanded
+          ? 'fixed inset-0 z-[70] flex flex-col bg-pinpic-surface-light dark:bg-pinpic-surface-container-dark animate-in fade-in'
+          : 'h-80 w-full rounded-2xl overflow-hidden border border-pinpic-border-light dark:border-pinpic-outline-dark relative shadow-sm'
+      }
+    >
+      {expanded && (
+        <div className="flex items-center justify-between px-4 py-3 border-b border-pinpic-border-light dark:border-pinpic-outline-dark shrink-0">
+          <div className="min-w-0">
+            <h4 className="font-bold text-sm text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark truncate">
+              Pick Location on Map
+            </h4>
+            <p className="text-[11px] text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark truncate">
+              {hasValidCoords
+                ? `${locationName ? `${locationName} · ` : ''}${parsedLat.toFixed(5)}, ${parsedLng.toFixed(5)}`
+                : 'Search a place or tap on the map'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsMapExpanded(false)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-pinpic-coral text-white text-xs font-bold shadow-sm hover:bg-pinpic-coral/90"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>Done</span>
+          </button>
+        </div>
+      )}
+
+      <div className="relative flex-1 w-full h-full">
+        {/* Search Bar overlay */}
+        <div
+          className="absolute top-3 left-3 right-14 z-[450] pointer-events-none"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <LocationSearchBar onSelectLocation={handleSearchSelect} />
+        </div>
+
+        {/* Expand / Collapse toggle */}
+        <button
+          type="button"
+          onClick={() => setIsMapExpanded((prev) => !prev)}
+          title={expanded ? 'Exit full screen map' : 'Expand map'}
+          aria-label={expanded ? 'Exit full screen map' : 'Expand map'}
+          className="absolute top-3 right-3 z-[450] p-2.5 rounded-full backdrop-blur-md bg-pinpic-surface-light/95 dark:bg-pinpic-surface-container-dark/95 border border-pinpic-border-light dark:border-pinpic-outline-dark text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark shadow-lg hover:text-pinpic-coral transition-colors"
+        >
+          {expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+        </button>
+
+        <MapContainer
+          key={expanded ? 'expanded-map' : 'inline-map'}
+          center={[mapCenterLat, mapCenterLng]}
+          zoom={hasValidCoords ? 13 : 4}
+          zoomControl={false}
+          className="w-full h-full cursor-crosshair"
+        >
+          <ZoomControl position="bottomright" />
+          <TileLayer
+            attribution="&copy; OpenStreetMap contributors"
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            className={isDark ? 'dark-osm-tiles' : 'light-osm-tiles'}
+            tileSize={128}
+            zoomOffset={1}
+            maxNativeZoom={18}
+            maxZoom={20}
+          />
+          <MiniMapRecenter
+            lat={hasValidCoords ? parsedLat : null}
+            lng={hasValidCoords ? parsedLng : null}
+            flyTarget={flyTarget}
+          />
+          <MiniMapEvents
+            onSelectLatLng={(lat, lng) => {
+              setLatitude(lat.toFixed(6));
+              setLongitude(lng.toFixed(6));
+              setFlyTarget(null);
+            }}
+          />
+          {hasValidCoords && (
+            <DraggablePinMarker
+              lat={parsedLat}
+              lng={parsedLng}
+              onDragEnd={(lat, lng) => {
+                setLatitude(lat.toFixed(6));
+                setLongitude(lng.toFixed(6));
+                setFlyTarget(null);
+              }}
+            />
+          )}
+        </MapContainer>
+
+        <div className="absolute bottom-3 left-3 z-[400] px-2.5 py-1 rounded-lg bg-black/65 text-white text-[10px] font-medium pointer-events-none">
+          Search above, click map, or drag pin to adjust
+        </div>
+      </div>
+    </div>
+  );
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -257,7 +411,7 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in">
-      <div className="w-full sm:max-w-lg max-h-[92vh] flex flex-col bg-pinpic-surface-light dark:bg-pinpic-surface-container-dark rounded-t-3xl sm:rounded-3xl border border-pinpic-border-light dark:border-pinpic-outline-dark shadow-2xl overflow-hidden animate-in slide-in-from-bottom-5">
+      <div className={`w-full ${showMap ? 'sm:max-w-xl' : 'sm:max-w-lg'} max-h-[92vh] flex flex-col bg-pinpic-surface-light dark:bg-pinpic-surface-container-dark rounded-t-3xl sm:rounded-3xl border border-pinpic-border-light dark:border-pinpic-outline-dark shadow-2xl overflow-hidden animate-in slide-in-from-bottom-5 transition-all`}>
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-pinpic-border-light dark:border-pinpic-outline-dark shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -443,37 +597,7 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
                 )}
               </div>
 
-              {showMap && (
-                <div className="h-48 w-full rounded-2xl overflow-hidden border border-pinpic-border-light dark:border-pinpic-outline-dark relative">
-                  <MapContainer
-                    center={[mapCenterLat, mapCenterLng]}
-                    zoom={hasValidCoords ? 12 : 4}
-                    zoomControl={true}
-                    className="w-full h-full cursor-crosshair"
-                  >
-                    <TileLayer
-                      attribution='&copy; OpenStreetMap contributors'
-                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                      className={isDark ? 'dark-osm-tiles' : 'light-osm-tiles'}
-                      tileSize={128}
-                      zoomOffset={1}
-                      maxNativeZoom={18}
-                      maxZoom={20}
-                    />
-                    <MiniMapRecenter lat={hasValidCoords ? parsedLat : null} lng={hasValidCoords ? parsedLng : null} />
-                    <MiniMapEvents
-                      onSelectLatLng={(lat, lng) => {
-                        setLatitude(lat.toFixed(6));
-                        setLongitude(lng.toFixed(6));
-                      }}
-                    />
-                    {hasValidCoords && <Marker position={[parsedLat, parsedLng]} icon={editPinIcon} />}
-                  </MapContainer>
-                  <div className="absolute bottom-2 left-2 z-[400] px-2.5 py-1 rounded-lg bg-black/65 text-white text-[10px] font-medium pointer-events-none">
-                    Click anywhere on the map to set pin
-                  </div>
-                </div>
-              )}
+              {showMap && !isMapExpanded && renderMapPicker(false)}
 
               {photo.isLocationEdited && originalLocationText && (
                 <p className="text-[11px] text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark flex items-center gap-1">
@@ -525,6 +649,8 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
         initialTime={timeText}
         onSelectTime={(t) => setTimeText(t)}
       />
+
+      {showMap && isMapExpanded && renderMapPicker(true)}
     </div>
   );
 };
