@@ -20,6 +20,7 @@ import DatePickerModal from '../../components/map/DatePickerModal';
 import TimePickerModal from '../../components/map/TimePickerModal';
 import TripReplayOverlay from '../../components/map/TripReplayOverlay';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
+import EditPhotoModal from '../../components/gallery/EditPhotoModal';
 import LogoHeader from '../../components/common/LogoHeader';
 import MapClusteringSystem, { createOverviewBoundsFit } from '../../domain/map/MapClusteringSystem';
 
@@ -71,6 +72,7 @@ export const MapPage = () => {
   // Fullscreen viewer
   const [fullScreenPhotos, setFullScreenPhotos] = useState([]);
   const [fullScreenIndex, setFullScreenIndex] = useState(0);
+  const [editingPhoto, setEditingPhoto] = useState(null);
 
   const { isSyncing, triggerSync } = useSyncStatus();
   const { clusterRadius, ensureLoadedRadius, changeClusterRadius } = useClusterRadius();
@@ -477,22 +479,30 @@ export const MapPage = () => {
 
   const selectedPhotoForCard = selectedTripPhoto
     ? {
+        ...selectedTripPhoto,
         photoId: selectedTripPhoto.photoId,
-        name: selectedTripPhoto.name,
+        name: selectedTripPhoto.name || selectedTripPhoto.photoName || 'Pinned Memory',
         photoUrl: selectedTripPhoto.photoUrl,
         location: selectedTripPhoto.location,
         takenAt: selectedTripPhoto.takenAt,
         visibility: selectedTripPhoto.visibility || 'PUBLIC',
       }
     : selectedNode && !selectedNode.isCluster && selectedNode.count === 1
-    ? {
-        photoId: selectedNode.pointId || String(selectedNode.id),
-        name: selectedNode.originalCluster?.photos?.[0]?.name || 'Pinned Memory',
-        photoUrl: selectedNode.thumbnailUrl,
-        location: { latitude: selectedNode.lat, longitude: selectedNode.lon },
-        takenAt: selectedNode.originalCluster?.photos?.[0]?.takenAt || null,
-        visibility: selectedNode.originalCluster?.visibility || 'PUBLIC',
-      }
+    ? (() => {
+        const singlePhoto = selectedNode.originalCluster?.photos?.[0];
+        return {
+          ...(singlePhoto || {}),
+          photoId: singlePhoto?.photoId || selectedNode.pointId || String(selectedNode.id),
+          name: singlePhoto?.name || singlePhoto?.photoName || 'Pinned Memory',
+          photoUrl: singlePhoto?.photoUrl || selectedNode.thumbnailUrl,
+          location: singlePhoto?.location || {
+            latitude: selectedNode.lat,
+            longitude: selectedNode.lon,
+          },
+          takenAt: singlePhoto?.takenAt || null,
+          visibility: singlePhoto?.visibility || selectedNode.originalCluster?.visibility || 'PUBLIC',
+        };
+      })()
     : null;
 
   return (
@@ -788,6 +798,7 @@ export const MapPage = () => {
             setSelectedNode(null);
             setSelectedTripPhoto(null);
           }}
+          onEdit={(photo) => setEditingPhoto(photo)}
           onViewFull={() => {
             setFullScreenPhotos([selectedPhotoForCard]);
             setFullScreenIndex(0);
@@ -816,6 +827,61 @@ export const MapPage = () => {
         initialIndex={fullScreenIndex}
         isOpen={fullScreenPhotos.length > 0}
         onClose={() => setFullScreenPhotos([])}
+        onEdit={(photo) => setEditingPhoto(photo)}
+      />
+
+      {/* Edit Photo Details Modal */}
+      <EditPhotoModal
+        isOpen={Boolean(editingPhoto)}
+        photo={editingPhoto}
+        onClose={() => setEditingPhoto(null)}
+        onSaved={(updated) => {
+          if (updated) {
+            setFullScreenPhotos((prev) =>
+              prev.map((p) =>
+                (p.localPhotoId && p.localPhotoId === updated.localPhotoId) ||
+                (p.photoId && p.photoId === updated.photoId)
+                  ? { ...p, ...updated }
+                  : p
+              )
+            );
+            if (!updated.location) {
+              setSelectedNode(null);
+              setSelectedTripPhoto(null);
+            } else {
+              if (
+                selectedTripPhoto &&
+                ((selectedTripPhoto.localPhotoId && selectedTripPhoto.localPhotoId === updated.localPhotoId) ||
+                  (selectedTripPhoto.photoId && selectedTripPhoto.photoId === updated.photoId))
+              ) {
+                setSelectedTripPhoto((prev) => (prev ? { ...prev, ...updated } : null));
+              }
+              if (selectedNode?.originalCluster?.photos?.[0]) {
+                setSelectedNode((prev) => {
+                  if (!prev?.originalCluster?.photos) return prev;
+                  const nextPhotos = prev.originalCluster.photos.map((p) =>
+                    (p.localPhotoId && p.localPhotoId === updated.localPhotoId) ||
+                    (p.photoId && p.photoId === updated.photoId)
+                      ? { ...p, ...updated }
+                      : p
+                  );
+                  return {
+                    ...prev,
+                    lat: updated.location?.latitude ?? prev.lat,
+                    lon: updated.location?.longitude ?? prev.lon,
+                    originalCluster: {
+                      ...prev.originalCluster,
+                      visibility: updated.visibility ?? prev.originalCluster.visibility,
+                      location: updated.location ?? prev.originalCluster.location,
+                      photos: nextPhotos,
+                    },
+                  };
+                });
+              }
+            }
+          }
+          fetchAndIndexClusters();
+        }}
       />
     </div>
   );

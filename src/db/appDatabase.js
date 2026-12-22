@@ -134,6 +134,30 @@ db.version(8)
       });
   });
 
+db.version(9)
+  .stores({
+    photos:
+      '++localPhotoId, globalPhotoId, clusterId, globalClusterId, userId, visibility, takenAt, revision, isDeleted, syncStatus',
+    clusters:
+      '++localClusterId, globalClusterId, visibility, revision, isDeleted, syncStatus',
+    syncMetadata: 'key',
+    settings: 'key',
+    collections: 'id, type, title, *photoIds, createdAt, updatedAt, isDeleted',
+  })
+  .upgrade(async (tx) => {
+    await tx
+      .table('photos')
+      .toCollection()
+      .modify((photo) => {
+        if (photo.isLocationEdited === undefined) photo.isLocationEdited = false;
+        if (photo.isDateEdited === undefined) photo.isDateEdited = false;
+        if (photo.originalLatitude === undefined) photo.originalLatitude = null;
+        if (photo.originalLongitude === undefined) photo.originalLongitude = null;
+        if (photo.originalLocationName === undefined) photo.originalLocationName = null;
+        if (photo.originalTakenAt === undefined) photo.originalTakenAt = null;
+      });
+  });
+
 export const CLUSTER_RADIUS_SETTING_KEY = 'clusterRadius';
 
 /**

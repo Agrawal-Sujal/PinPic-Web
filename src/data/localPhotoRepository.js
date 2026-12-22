@@ -170,6 +170,7 @@ export const localPhotoRepository = {
         const thumbUrl = resolvePhotoUrl(thumbPhoto);
         const formattedPhotos = clusterPhotos.map((p) => ({
           ...p,
+          name: p.photoName || p.name || 'Photo',
           photoId: p.globalPhotoId || String(p.localPhotoId),
           clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
           photoUrl: resolvePhotoUrl(p),
@@ -497,6 +498,235 @@ export const localPhotoRepository = {
     notifyRepositoryChanged();
     syncScheduler.scheduleSync();
     return true;
+  },
+
+  /**
+   * Update a single photo's details: name, location (including clearing location),
+   * visibility (PRIVATE/PUBLIC), and takenAt date/time.
+   * Tracks sticky safety flags (isLocationEdited, isDateEdited) and preserves the
+   * original unedited values on the first edit.
+   */
+  updatePhotoDetails: async (photoId, { name, location, visibility, takenAt } = {}) => {
+    const now = new Date().toISOString();
+
+    const isLocDifferent = (a, b) => {
+      if (!a && !b) return false;
+      if (!a || !b) return true;
+      const latA = a.latitude != null ? Number(a.latitude) : null;
+      const latB = b.latitude != null ? Number(b.latitude) : null;
+      const lngA = a.longitude != null ? Number(a.longitude) : null;
+      const lngB = b.longitude != null ? Number(b.longitude) : null;
+      if (latA == null || latB == null) {
+        if (latA !== latB) return true;
+      } else if (Math.abs(latA - latB) >= 1e-6) {
+        return true;
+      }
+      if (lngA == null || lngB == null) {
+        if (lngA !== lngB) return true;
+      } else if (Math.abs(lngA - lngB) >= 1e-6) {
+        return true;
+      }
+      const nameA = (a.locationName || '').trim();
+      const nameB = (b.locationName || '').trim();
+      return nameA !== nameB;
+    };
+
+    const isDateDifferent = (a, b) => {
+      if (!a && !b) return false;
+      if (!a || !b) return true;
+      const tA = new Date(a).getTime();
+      const tB = new Date(b).getTime();
+      if (Number.isNaN(tA) && Number.isNaN(tB)) return false;
+      if (Number.isNaN(tA) || Number.isNaN(tB)) return true;
+      return Math.abs(tA - tB) >= 1000;
+    };
+
+    const recalcClusterStats = async (clusterId) => {
+      const cluster = await db.clusters.get(clusterId);
+      if (!cluster) return;
+      const allInCluster = await db.photos.where('clusterId').equals(clusterId).toArray();
+      const remaining = allInCluster.filter((p) => !p.isDeleted);
+      if (remaining.length === 0) {
+        if (cluster.globalClusterId) {
+          await db.clusters.update(clusterId, withPendingVersion(cluster, { isDeleted: true }));
+        } else {
+          await db.clusters.delete(clusterId);
+        }
+      } else {
+        const publicCount = remaining.filter((p) => p.visibility === 'PUBLIC').length;
+        const privateCount = remaining.filter((p) => p.visibility === 'PRIVATE').length;
+        const calculatedVisibility = publicCount > 0 ? 'PUBLIC' : 'PRIVATE';
+        const thumbExists = remaining.some((p) => p.localPhotoId === cluster.thumbnailId);
+        await db.clusters.update(
+          clusterId,
+          withPendingVersion(cluster, {
+            photoCount: remaining.length,
+            publicPhotoCount: publicCount,
+            privatePhotoCount: privateCount,
+            visibility: calculatedVisibility,
+            thumbnailId: thumbExists ? cluster.thumbnailId : remaining[0].localPhotoId,
+          })
+        );
+      }
+    };
+
+    let updatedPhoto = null;
+
+    await db.transaction('rw', [db.photos, db.clusters], async () => {
+      let existing = null;
+      if (photoId != null) {
+        const numId = Number(photoId);
+        if (!Number.isNaN(numId)) {
+          existing = await db.photos.get(numId);
+        }
+        if (!existing) {
+          existing = await db.photos.where('globalPhotoId').equals(photoId).first();
+        }
+        if (!existing) {
+          existing = await db.photos.where('globalPhotoId').equals(String(photoId)).first();
+        }
+        if (!existing && !Number.isNaN(numId)) {
+          existing = await db.photos.where('globalPhotoId').equals(numId).first();
+        }
+      }
+      if (!existing || existing.isDeleted) {
+        throw new Error('Photo not found');
+      }
+
+      const oldClusterId = existing.clusterId || null;
+      const oldLocation = existing.location || null;
+      const oldTakenAt = existing.takenAt || null;
+      const nextVisibility = visibility || existing.visibility || 'PRIVATE';
+      const nextName = name !== undefined ? name : existing.photoName;
+      const nextTakenAt = takenAt !== undefined ? takenAt : oldTakenAt;
+      const nextLocation = location !== undefined ? location : oldLocation;
+
+      const locationChanged = location !== undefined && isLocDifferent(oldLocation, nextLocation);
+      const dateChanged = takenAt !== undefined && isDateDifferent(oldTakenAt, nextTakenAt);
+
+      const patch = {
+        photoName: nextName,
+        visibility: nextVisibility,
+        takenAt: nextTakenAt,
+        location: nextLocation,
+        editedAt: now,
+      };
+
+      // Sticky location edit flag + preserve original location on first edit
+      if (locationChanged) {
+        if (!existing.isLocationEdited) {
+          patch.originalLatitude = oldLocation?.latitude ?? null;
+          patch.originalLongitude = oldLocation?.longitude ?? null;
+          patch.originalLocationName = oldLocation?.locationName ?? null;
+        }
+        patch.isLocationEdited = true;
+      }
+
+      // Sticky date edit flag + preserve original takenAt on first edit
+      if (dateChanged) {
+        if (!existing.isDateEdited) {
+          patch.originalTakenAt = oldTakenAt ?? null;
+        }
+        patch.isDateEdited = true;
+      }
+
+      // Cluster updates when location changed
+      let nextClusterId = oldClusterId;
+      let nextGlobalClusterId = existing.globalClusterId || null;
+
+      if (locationChanged) {
+        if (!nextLocation) {
+          // User cleared location completely
+          nextClusterId = null;
+          nextGlobalClusterId = null;
+          patch.clusterId = null;
+          patch.globalClusterId = null;
+          patch.clearLocation = true;
+          patch.clearCluster = true;
+        } else if (oldClusterId) {
+          const oldCluster = await db.clusters.get(oldClusterId);
+          const allInOld = await db.photos.where('clusterId').equals(oldClusterId).toArray();
+          const activeInOld = allInOld.filter((p) => !p.isDeleted);
+
+          if (oldCluster && activeInOld.length <= 1) {
+            // Only photo in this cluster: update cluster location in place
+            await db.clusters.update(
+              oldClusterId,
+              withPendingVersion(oldCluster, {
+                location: nextLocation,
+                visibility: nextVisibility,
+                photoCount: 1,
+                publicPhotoCount: nextVisibility === 'PUBLIC' ? 1 : 0,
+                privatePhotoCount: nextVisibility === 'PRIVATE' ? 1 : 0,
+              })
+            );
+            patch.clearLocation = false;
+            patch.clearCluster = false;
+          } else {
+            // Shared cluster: move photo into a new 1-photo cluster
+            const newClusterId = await db.clusters.add({
+              globalClusterId: null,
+              location: nextLocation,
+              thumbnailId: existing.localPhotoId,
+              photoCount: 1,
+              visibility: nextVisibility,
+              publicPhotoCount: nextVisibility === 'PUBLIC' ? 1 : 0,
+              privatePhotoCount: nextVisibility === 'PRIVATE' ? 1 : 0,
+              ...NEW_LOCAL_SYNC_FIELDS,
+            });
+            nextClusterId = newClusterId;
+            nextGlobalClusterId = null;
+            patch.clusterId = newClusterId;
+            patch.globalClusterId = null;
+            patch.clearLocation = false;
+            patch.clearCluster = false;
+          }
+        } else {
+          // Previously had no location/cluster -> create a new 1-photo cluster
+          const newClusterId = await db.clusters.add({
+            globalClusterId: null,
+            location: nextLocation,
+            thumbnailId: existing.localPhotoId,
+            photoCount: 1,
+            visibility: nextVisibility,
+            publicPhotoCount: nextVisibility === 'PUBLIC' ? 1 : 0,
+            privatePhotoCount: nextVisibility === 'PRIVATE' ? 1 : 0,
+            ...NEW_LOCAL_SYNC_FIELDS,
+          });
+          nextClusterId = newClusterId;
+          nextGlobalClusterId = null;
+          patch.clusterId = newClusterId;
+          patch.globalClusterId = null;
+          patch.clearLocation = false;
+          patch.clearCluster = false;
+        }
+      }
+
+      await db.photos.update(existing.localPhotoId, withPendingVersion(existing, patch));
+
+      // Recalculate old cluster if photo moved out or visibility changed in place
+      if (oldClusterId && oldClusterId !== nextClusterId) {
+        await recalcClusterStats(oldClusterId);
+      } else if (oldClusterId && nextVisibility !== existing.visibility) {
+        await recalcClusterStats(oldClusterId);
+      }
+
+      updatedPhoto = await db.photos.get(existing.localPhotoId);
+    });
+
+    notifyRepositoryChanged();
+    syncScheduler.scheduleSync();
+    return updatedPhoto
+      ? {
+          ...updatedPhoto,
+          name: updatedPhoto.photoName || updatedPhoto.name || 'Photo',
+          photoId: updatedPhoto.globalPhotoId || String(updatedPhoto.localPhotoId),
+          clusterId:
+            updatedPhoto.globalClusterId ||
+            (updatedPhoto.clusterId ? String(updatedPhoto.clusterId) : null),
+          photoUrl: resolvePhotoUrl(updatedPhoto),
+        }
+      : null;
   },
 
   /**

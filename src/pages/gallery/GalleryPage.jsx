@@ -11,6 +11,7 @@ import {
   Calendar,
   Download,
   Loader2,
+  Pencil,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
@@ -19,6 +20,7 @@ import { localPhotoRepository } from '../../data/localPhotoRepository';
 import { useSyncStatus } from '../../hooks/useSyncStatus';
 import { downloadSelectedPhotos } from '../../utils/downloadPhotos';
 import ChangeVisibilityModal from '../../components/gallery/ChangeVisibilityModal';
+import EditPhotoModal from '../../components/gallery/EditPhotoModal';
 import ImportProgressModal from '../../components/gallery/ImportProgressModal';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -33,6 +35,7 @@ export const GalleryPage = () => {
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [isVisibilityModalOpen, setIsVisibilityModalOpen] = useState(false);
+  const [editingPhoto, setEditingPhoto] = useState(null);
 
   // Multi-photo import progress state matching Android ImportProgressDialog
   const [importState, setImportState] = useState({
@@ -297,6 +300,19 @@ export const GalleryPage = () => {
             {selectedIds.size} Selected
           </span>
           <div className="h-4 w-px bg-pinpic-border-light dark:bg-pinpic-outline-dark" />
+          {selectedIds.size === 1 && (
+            <button
+              onClick={() => {
+                const onlyId = Array.from(selectedIds)[0];
+                const found = photos.find((p) => (p.photoId || p.id) === onlyId);
+                if (found) setEditingPhoto(found);
+              }}
+              className="flex items-center gap-1 text-xs font-semibold text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark hover:text-pinpic-coral transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit</span>
+            </button>
+          )}
           <button
             onClick={handleDownloadSelected}
             disabled={downloadState.isDownloading}
@@ -436,6 +452,7 @@ export const GalleryPage = () => {
         initialIndex={viewerIndex}
         isOpen={viewerOpen}
         onClose={() => setViewerOpen(false)}
+        onEdit={(photo) => setEditingPhoto(photo)}
         onDelete={async (photoId) => {
           try {
             await localPhotoRepository.deletePhotos([photoId]);
@@ -445,6 +462,18 @@ export const GalleryPage = () => {
             console.error('Delete photo error:', err);
             showToast('Failed to delete photo', 'error');
           }
+        }}
+      />
+
+      {/* Edit Photo Details Modal */}
+      <EditPhotoModal
+        isOpen={Boolean(editingPhoto)}
+        photo={editingPhoto}
+        onClose={() => setEditingPhoto(null)}
+        onSaved={() => {
+          setSelectedIds(new Set());
+          setIsSelectionMode(false);
+          fetchPhotos();
         }}
       />
     </div>

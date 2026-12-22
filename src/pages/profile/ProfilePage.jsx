@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { userApi } from '../../api/userApi';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
+import EditPhotoModal from '../../components/gallery/EditPhotoModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import FollowListModal from '../../components/profile/FollowListModal';
 
@@ -18,6 +19,7 @@ export const ProfilePage = () => {
 
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [editingPhoto, setEditingPhoto] = useState(null);
   const [followModalOpen, setFollowModalOpen] = useState(false);
   const [followModalTab, setFollowModalTab] = useState('followers');
 
@@ -187,6 +189,15 @@ export const ProfilePage = () => {
         initialIndex={viewerIndex}
         isOpen={viewerOpen}
         onClose={() => setViewerOpen(false)}
+        onEdit={(photo) => setEditingPhoto(photo)}
+      />
+
+      {/* Edit Photo Details Modal */}
+      <EditPhotoModal
+        isOpen={Boolean(editingPhoto)}
+        photo={editingPhoto}
+        onClose={() => setEditingPhoto(null)}
+        onSaved={() => {}}
       />
 
       {/* Followers / Following Modal */}
