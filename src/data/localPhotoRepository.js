@@ -236,7 +236,6 @@ export const localPhotoRepository = {
         visibility: clusterData.visibility || 'PRIVATE',
         publicPhotoCount: clusterData.publicPhotoCount || 0,
         privatePhotoCount: clusterData.privatePhotoCount || 0,
-        friendPhotoCount: clusterData.friendPhotoCount || 0,
         ...NEW_LOCAL_SYNC_FIELDS,
       });
     });
@@ -257,7 +256,6 @@ export const localPhotoRepository = {
     await db.transaction('rw', [db.photos, db.clusters], async () => {
       // 1. Create cluster
       const isPublic = visibility === 'PUBLIC';
-      const isFriends = visibility === 'FRIENDS';
       const isPrivate = visibility === 'PRIVATE';
       const globalClusterId = null;
 
@@ -267,7 +265,6 @@ export const localPhotoRepository = {
         photoCount: photos.length,
         visibility,
         publicPhotoCount: isPublic ? photos.length : 0,
-        friendPhotoCount: isFriends ? photos.length : 0,
         privatePhotoCount: isPrivate ? photos.length : 0,
         ...NEW_LOCAL_SYNC_FIELDS,
       });
@@ -370,7 +367,6 @@ export const localPhotoRepository = {
           // Photo has location: create 1-photo cluster and link photo (matching Android ImportPhotosUseCase)
           await db.transaction('rw', [db.photos, db.clusters], async () => {
             const isPublic = visibility === 'PUBLIC';
-            const isFriends = visibility === 'FRIENDS';
             const isPrivate = visibility === 'PRIVATE';
 
             const clusterId = await db.clusters.add({
@@ -379,7 +375,6 @@ export const localPhotoRepository = {
               photoCount: 1,
               visibility,
               publicPhotoCount: isPublic ? 1 : 0,
-              friendPhotoCount: isFriends ? 1 : 0,
               privatePhotoCount: isPrivate ? 1 : 0,
               ...NEW_LOCAL_SYNC_FIELDS,
             });
@@ -483,11 +478,9 @@ export const localPhotoRepository = {
         const allClusterPhotos = await db.photos.where('clusterId').equals(clusterId).toArray();
         const clusterPhotos = allClusterPhotos.filter((p) => !p.isDeleted);
         const publicCount = clusterPhotos.filter((p) => p.visibility === 'PUBLIC').length;
-        const friendCount = clusterPhotos.filter((p) => p.visibility === 'FRIENDS').length;
         const privateCount = clusterPhotos.filter((p) => p.visibility === 'PRIVATE').length;
 
-        const calculatedVisibility =
-          publicCount > 0 ? 'PUBLIC' : friendCount > 0 ? 'FRIENDS' : 'PRIVATE';
+        const calculatedVisibility = publicCount > 0 ? 'PUBLIC' : 'PRIVATE';
 
         await db.clusters.update(
           clusterId,
@@ -495,7 +488,6 @@ export const localPhotoRepository = {
             visibility: calculatedVisibility,
             photoCount: clusterPhotos.length,
             publicPhotoCount: publicCount,
-            friendPhotoCount: friendCount,
             privatePhotoCount: privateCount,
           })
         );
@@ -565,17 +557,14 @@ export const localPhotoRepository = {
         } else {
           // Recalculate cluster stats with remaining active photos
           const publicCount = remainingPhotos.filter((p) => p.visibility === 'PUBLIC').length;
-          const friendCount = remainingPhotos.filter((p) => p.visibility === 'FRIENDS').length;
           const privateCount = remainingPhotos.filter((p) => p.visibility === 'PRIVATE').length;
-          const calculatedVisibility =
-            publicCount > 0 ? 'PUBLIC' : friendCount > 0 ? 'FRIENDS' : 'PRIVATE';
+          const calculatedVisibility = publicCount > 0 ? 'PUBLIC' : 'PRIVATE';
 
           await db.clusters.update(
             clusterId,
             withPendingVersion(cluster, {
               photoCount: remainingPhotos.length,
               publicPhotoCount: publicCount,
-              friendPhotoCount: friendCount,
               privatePhotoCount: privateCount,
               visibility: calculatedVisibility,
               thumbnailId: remainingPhotos[0].localPhotoId,

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Lock, Users, Globe } from 'lucide-react';
+import { X, Lock, Globe } from 'lucide-react';
 
 export const ChangeVisibilityModal = ({
   isOpen,
@@ -19,13 +19,6 @@ export const ChangeVisibilityModal = ({
       subtitle: 'Only you can see these photos',
       icon: Lock,
       color: 'text-amber-500 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900',
-    },
-    {
-      id: 'FRIENDS',
-      title: 'Share with Friends',
-      subtitle: 'Visible to your followers and friends',
-      icon: Users,
-      color: 'text-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900',
     },
     {
       id: 'PUBLIC',
