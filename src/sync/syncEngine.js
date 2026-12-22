@@ -211,7 +211,6 @@ export const syncEngine = {
           visibility: cluster.visibility || 'PRIVATE',
           publicPhotoCount: cluster.publicPhotoCount || 0,
           privatePhotoCount: cluster.privatePhotoCount || 0,
-          friendPhotoCount: cluster.friendPhotoCount || 0,
           isDeleted: false,
         });
       }
@@ -509,7 +508,6 @@ export const syncEngine = {
               visibility: c.visibility || 'PRIVATE',
               publicPhotoCount: c.publicPhotoCount || 0,
               privatePhotoCount: c.privatePhotoCount || 0,
-              friendPhotoCount: c.friendPhotoCount || 0,
               revision: c.revision,
             };
 

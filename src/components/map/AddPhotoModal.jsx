@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { X, Upload, MapPin, Calendar, Globe, Lock, Users, Loader2 } from 'lucide-react';
+import { X, Upload, MapPin, Calendar, Globe, Lock, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
@@ -227,10 +227,9 @@ export const AddPhotoModal = ({ isOpen, onClose, initialLocation, onPhotoUploade
             <label className="block text-xs font-semibold text-pinpic-text-secondary-light mb-1.5">
               Visibility
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {[
                 { id: 'PUBLIC', label: 'Public', icon: Globe },
-                { id: 'FRIENDS', label: 'Followers', icon: Users },
                 { id: 'PRIVATE', label: 'Private', icon: Lock },
               ].map(opt => {
                 const Icon = opt.icon;

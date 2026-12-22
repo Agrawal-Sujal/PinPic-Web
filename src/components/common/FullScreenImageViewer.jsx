@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Info, ChevronLeft, ChevronRight, Trash2, MapPin, Calendar, Lock, Globe, Users } from 'lucide-react';
+import { X, Info, ChevronLeft, ChevronRight, Trash2, MapPin, Calendar, Lock, Globe } from 'lucide-react';
 import { format } from 'date-fns';
 
 export const FullScreenImageViewer = ({
@@ -126,7 +126,6 @@ export const FullScreenImageViewer = ({
             {currentPhoto.visibility && (
               <span className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-white/15 font-medium">
                 {currentPhoto.visibility === 'PUBLIC' && <Globe className="w-3.5 h-3.5 text-emerald-400" />}
-                {currentPhoto.visibility === 'FRIENDS' && <Users className="w-3.5 h-3.5 text-blue-400" />}
                 {currentPhoto.visibility === 'PRIVATE' && <Lock className="w-3.5 h-3.5 text-amber-400" />}
                 {currentPhoto.visibility}
               </span>

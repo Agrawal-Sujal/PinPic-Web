@@ -97,6 +97,43 @@ db.version(7)
       });
   });
 
+db.version(8)
+  .stores({
+    photos:
+      '++localPhotoId, globalPhotoId, clusterId, globalClusterId, userId, visibility, takenAt, revision, isDeleted, syncStatus',
+    clusters:
+      '++localClusterId, globalClusterId, visibility, revision, isDeleted, syncStatus',
+    syncMetadata: 'key',
+    settings: 'key',
+    collections: 'id, type, title, *photoIds, createdAt, updatedAt, isDeleted',
+  })
+  .upgrade(async (tx) => {
+    await tx
+      .table('photos')
+      .toCollection()
+      .modify((photo) => {
+        if (photo.visibility === 'FRIENDS') {
+          photo.visibility = 'PRIVATE';
+        }
+      });
+
+    await tx
+      .table('clusters')
+      .toCollection()
+      .modify((cluster) => {
+        const publicCount = Number(cluster.publicPhotoCount) || 0;
+        const privateCount = Number(cluster.privatePhotoCount) || 0;
+        const legacyFriendCount = Number(cluster.friendPhotoCount) || 0;
+
+        if (legacyFriendCount > 0 || cluster.visibility === 'FRIENDS') {
+          cluster.privatePhotoCount = privateCount + legacyFriendCount;
+          cluster.visibility = publicCount > 0 ? 'PUBLIC' : 'PRIVATE';
+        }
+
+        delete cluster.friendPhotoCount;
+      });
+  });
+
 export const CLUSTER_RADIUS_SETTING_KEY = 'clusterRadius';
 
 /**
