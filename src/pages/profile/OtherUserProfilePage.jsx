@@ -5,6 +5,7 @@ import { userApi } from '../../api/userApi';
 import { useToast } from '../../context/ToastContext';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
+import FollowListModal from '../../components/profile/FollowListModal';
 
 export const OtherUserProfilePage = () => {
   const { userId } = useParams();
@@ -18,6 +19,23 @@ export const OtherUserProfilePage = () => {
 
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [followModalOpen, setFollowModalOpen] = useState(false);
+  const [followModalTab, setFollowModalTab] = useState('followers');
+
+  const refreshOtherProfile = async () => {
+    try {
+      const updated = await userApi.getUserProfile(userId);
+      if (updated) setProfile(updated);
+    } catch (err) {
+      console.error('Failed to refresh user profile:', err);
+    }
+  };
+
+  const openFollowModal = (tab) => {
+    if (!profile?.id) return;
+    setFollowModalTab(tab);
+    setFollowModalOpen(true);
+  };
 
   useEffect(() => {
     const fetchOtherUser = async () => {
@@ -112,14 +130,26 @@ export const OtherUserProfilePage = () => {
               <span className="block text-lg sm:text-xl font-extrabold">{photos.length}</span>
               <span className="text-xs text-pinpic-text-secondary-light font-medium">Photos</span>
             </div>
-            <div>
+            <button
+              type="button"
+              onClick={() => openFollowModal('followers')}
+              className="rounded-xl px-3 py-1 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            >
               <span className="block text-lg sm:text-xl font-extrabold">{profile.followerCount || 0}</span>
-              <span className="text-xs text-pinpic-text-secondary-light font-medium">Followers</span>
-            </div>
-            <div>
+              <span className="text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark font-medium">
+                Followers
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openFollowModal('following')}
+              className="rounded-xl px-3 py-1 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            >
               <span className="block text-lg sm:text-xl font-extrabold">{profile.followingCount || 0}</span>
-              <span className="text-xs text-pinpic-text-secondary-light font-medium">Following</span>
-            </div>
+              <span className="text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark font-medium">
+                Following
+              </span>
+            </button>
           </div>
         </div>
 
@@ -199,6 +229,16 @@ export const OtherUserProfilePage = () => {
         initialIndex={viewerIndex}
         isOpen={viewerOpen}
         onClose={() => setViewerOpen(false)}
+      />
+
+      {/* Followers / Following Modal */}
+      <FollowListModal
+        isOpen={followModalOpen}
+        onClose={() => setFollowModalOpen(false)}
+        userId={profile.id}
+        username={profile.username}
+        initialTab={followModalTab}
+        onCountsChange={refreshOtherProfile}
       />
     </div>
   );

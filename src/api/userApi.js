@@ -44,6 +44,16 @@ export const userApi = {
     return response.data;
   },
 
+  getFollowers: async (userId) => {
+    const response = await api.get(`/users/${userId}/followers`);
+    return response.data;
+  },
+
+  getFollowings: async (userId) => {
+    const response = await api.get(`/users/${userId}/followings`);
+    return response.data;
+  },
+
   initiateProfilePhotoUpload: async (filename) => {
     const response = await api.post('/profile-photo/initiate-upload', { name: filename });
     return response.data;
