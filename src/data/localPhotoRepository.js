@@ -359,7 +359,7 @@ export const localPhotoRepository = {
               }
             : null;
 
-        const photoName = file.name ? file.name.replace(/\.[^/.]+$/, '') : `Photo ${index + 1}`;
+        const photoName = file.name || `Photo ${index + 1}`;
         const previewUrl = URL.createObjectURL(file);
 
         // 3. Database persistence marked pending for sync

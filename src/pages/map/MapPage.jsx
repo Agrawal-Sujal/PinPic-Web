@@ -292,7 +292,7 @@ export const MapPage = () => {
 
     const newItems = files.map((file) => ({
       file,
-      name: file.name.replace(/\.[^/.]+$/, ''),
+      name: file.name,
       previewUrl: URL.createObjectURL(file),
     }));
 

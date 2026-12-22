@@ -9,12 +9,15 @@ import {
   Image as ImageIcon,
   Check,
   Calendar,
+  Download,
+  Loader2,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
 import { useSyncStatus } from '../../hooks/useSyncStatus';
+import { downloadSelectedPhotos } from '../../utils/downloadPhotos';
 import ChangeVisibilityModal from '../../components/gallery/ChangeVisibilityModal';
 import ImportProgressModal from '../../components/gallery/ImportProgressModal';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
@@ -34,6 +37,14 @@ export const GalleryPage = () => {
   // Multi-photo import progress state matching Android ImportProgressDialog
   const [importState, setImportState] = useState({
     isImporting: false,
+    current: 0,
+    total: 0,
+  });
+
+  // Local photo download / ZIP state
+  const [downloadState, setDownloadState] = useState({
+    isDownloading: false,
+    phase: null,
     current: 0,
     total: 0,
   });
@@ -80,8 +91,50 @@ export const GalleryPage = () => {
       setSelectedIds(new Set());
       setIsSelectionMode(false);
     } else {
-      setSelectedIds(new Set(photos.map((p) => p.localPhotoId || p.photoId || p.id)));
+      setSelectedIds(new Set(photos.map((p) => p.photoId || p.id)));
       setIsSelectionMode(true);
+    }
+  };
+
+  const handleDownloadSelected = async () => {
+    if (selectedIds.size === 0 || downloadState.isDownloading) return;
+
+    setDownloadState({
+      isDownloading: true,
+      phase: 'fetching',
+      current: 0,
+      total: selectedIds.size,
+    });
+
+    try {
+      const result = await downloadSelectedPhotos(selectedIds, {
+        onProgress: ({ phase, current, total }) => {
+          setDownloadState({ isDownloading: true, phase, current, total });
+        },
+      });
+
+      if (result.downloadedCount === 0) {
+        showToast('Could not download selected photo(s). Please check your connection.', 'error');
+      } else if (result.failedCount > 0) {
+        showToast(
+          `Downloaded ${result.downloadedCount} photo(s); ${result.failedCount} failed`,
+          'error'
+        );
+      } else if (result.isZip) {
+        showToast(`Downloaded ${result.downloadedCount} photos as ZIP`, 'success');
+      } else {
+        showToast('Photo downloaded', 'success');
+      }
+    } catch (err) {
+      console.error('Download error:', err);
+      showToast('Failed to download selected photo(s)', 'error');
+    } finally {
+      setDownloadState({
+        isDownloading: false,
+        phase: null,
+        current: 0,
+        total: 0,
+      });
     }
   };
 
@@ -244,6 +297,24 @@ export const GalleryPage = () => {
             {selectedIds.size} Selected
           </span>
           <div className="h-4 w-px bg-pinpic-border-light dark:bg-pinpic-outline-dark" />
+          <button
+            onClick={handleDownloadSelected}
+            disabled={downloadState.isDownloading}
+            className="flex items-center gap-1 text-xs font-semibold text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark hover:text-pinpic-coral transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {downloadState.isDownloading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-pinpic-coral" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {downloadState.isDownloading
+                ? downloadState.phase === 'zipping'
+                  ? 'Zipping...'
+                  : `Fetching ${downloadState.current}/${downloadState.total}`
+                : 'Download'}
+            </span>
+          </button>
           <button
             onClick={() => setIsVisibilityModalOpen(true)}
             className="flex items-center gap-1 text-xs font-semibold text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark hover:text-pinpic-coral transition-colors"
