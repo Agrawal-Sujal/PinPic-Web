@@ -280,7 +280,11 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
       <div className="relative flex-1 w-full h-full">
         {/* Search Bar overlay */}
         <div
-          className="absolute top-3 left-3 right-14 z-[450] pointer-events-none"
+          className={
+            expanded
+              ? 'absolute top-3 left-3 right-14 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-full sm:max-w-sm z-[450] pointer-events-none'
+              : 'absolute top-3 left-3 right-14 z-[450] pointer-events-none'
+          }
           onClick={(e) => e.stopPropagation()}
         >
           <LocationSearchBar onSelectLocation={handleSearchSelect} />
