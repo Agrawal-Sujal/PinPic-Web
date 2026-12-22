@@ -146,6 +146,10 @@ export const syncEngine = {
               await table.delete(localId);
             } else {
               const patch = { syncStatus: 'SYNCED' };
+              if (isPhoto) {
+                patch.clearLocation = false;
+                patch.clearCluster = false;
+              }
               if (mappedGlobalId) {
                 patch[globalIdField] = mappedGlobalId;
               }
@@ -299,6 +303,14 @@ export const syncEngine = {
                 locationName: photo.location.locationName,
               }
             : null,
+          isLocationEdited: Boolean(photo.isLocationEdited),
+          isDateEdited: Boolean(photo.isDateEdited),
+          originalLatitude: photo.originalLatitude ?? null,
+          originalLongitude: photo.originalLongitude ?? null,
+          originalLocationName: photo.originalLocationName ?? null,
+          originalTakenAt: photo.originalTakenAt ?? null,
+          clearLocation: Boolean(photo.clearLocation),
+          clearCluster: Boolean(photo.clearCluster),
           visibility: photo.visibility || 'PRIVATE',
           size: fileBlob?.size || null,
           isDeleted: false,
@@ -577,11 +589,18 @@ export const syncEngine = {
               };
               if (existing.syncStatus !== 'PENDING') {
                 if (p.name && existing.photoName !== p.name) updates.photoName = p.name;
-                if (p.clusterId && existing.globalClusterId !== p.clusterId) {
-                  updates.globalClusterId = p.clusterId;
+                if (p.clusterId !== undefined) {
+                  updates.globalClusterId = p.clusterId || null;
                   updates.clusterId = clusterLocalId;
                 }
-                if (p.location) updates.location = p.location;
+                if (p.location !== undefined) updates.location = p.location || null;
+                if (p.isLocationEdited !== undefined) updates.isLocationEdited = Boolean(p.isLocationEdited);
+                if (p.isDateEdited !== undefined) updates.isDateEdited = Boolean(p.isDateEdited);
+                if (p.originalLatitude !== undefined) updates.originalLatitude = p.originalLatitude;
+                if (p.originalLongitude !== undefined) updates.originalLongitude = p.originalLongitude;
+                if (p.originalLocationName !== undefined) updates.originalLocationName = p.originalLocationName;
+                if (p.originalTakenAt !== undefined) updates.originalTakenAt = p.originalTakenAt;
+                if (p.takenAt) updates.takenAt = p.takenAt;
                 if (p.visibility && existing.visibility !== p.visibility) updates.visibility = p.visibility;
                 if (p.photoUrl && existing.photoUrl !== p.photoUrl) updates.photoUrl = p.photoUrl;
                 if (blob) {
@@ -606,6 +625,12 @@ export const syncEngine = {
                 takenAt: p.takenAt || new Date().toISOString(),
                 editedAt: p.editedAt || new Date().toISOString(),
                 location: p.location || null,
+                isLocationEdited: Boolean(p.isLocationEdited),
+                isDateEdited: Boolean(p.isDateEdited),
+                originalLatitude: p.originalLatitude ?? null,
+                originalLongitude: p.originalLongitude ?? null,
+                originalLocationName: p.originalLocationName ?? null,
+                originalTakenAt: p.originalTakenAt ?? null,
                 visibility: p.visibility || 'PRIVATE',
                 fileBlob: blob || null,
                 revision: p.revision,

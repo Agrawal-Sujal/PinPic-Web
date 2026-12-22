@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Info, ChevronLeft, ChevronRight, Trash2, MapPin, Calendar, Lock, Globe } from 'lucide-react';
+import { X, Info, ChevronLeft, ChevronRight, Trash2, MapPin, Calendar, Lock, Globe, Pencil } from 'lucide-react';
 import { format } from 'date-fns';
 
 export const FullScreenImageViewer = ({
@@ -8,6 +8,7 @@ export const FullScreenImageViewer = ({
   isOpen = false,
   onClose,
   onDelete,
+  onEdit,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [showInfo, setShowInfo] = useState(false);
@@ -57,6 +58,16 @@ export const FullScreenImageViewer = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {onEdit && (
+            <button
+              onClick={() => onEdit(currentPhoto)}
+              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors backdrop-blur-sm"
+              aria-label="Edit Photo"
+              title="Edit Photo"
+            >
+              <Pencil className="w-5 h-5" />
+            </button>
+          )}
           <button
             onClick={() => setShowInfo(!showInfo)}
             className={`p-2.5 rounded-full transition-colors backdrop-blur-sm ${
@@ -134,17 +145,35 @@ export const FullScreenImageViewer = ({
 
           <div className="space-y-2 text-sm text-neutral-300">
             {photoDate && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Calendar className="w-4 h-4 text-pinpic-coral flex-shrink-0" />
                 <span>{format(photoDate, 'PPP p')}</span>
+                {currentPhoto.isDateEdited && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                    Edited by user
+                  </span>
+                )}
               </div>
             )}
-            {locationText && (
-              <div className="flex items-center gap-2">
+            {locationText ? (
+              <div className="flex items-center gap-2 flex-wrap">
                 <MapPin className="w-4 h-4 text-pinpic-teal flex-shrink-0" />
                 <span className="truncate">{locationText}</span>
+                {currentPhoto.isLocationEdited && (
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                    Edited by user
+                  </span>
+                )}
               </div>
-            )}
+            ) : currentPhoto.isLocationEdited ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <MapPin className="w-4 h-4 text-neutral-400 flex-shrink-0" />
+                <span className="text-neutral-400 italic">Location removed</span>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                  Edited by user
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { userApi } from '../../api/userApi';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
+import EditPhotoModal from '../../components/gallery/EditPhotoModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
 export const ProfilePage = () => {
@@ -17,6 +18,7 @@ export const ProfilePage = () => {
 
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [editingPhoto, setEditingPhoto] = useState(null);
 
   useEffect(() => {
     const loadProfileAndPhotos = async () => {
@@ -156,6 +158,15 @@ export const ProfilePage = () => {
         initialIndex={viewerIndex}
         isOpen={viewerOpen}
         onClose={() => setViewerOpen(false)}
+        onEdit={(photo) => setEditingPhoto(photo)}
+      />
+
+      {/* Edit Photo Details Modal */}
+      <EditPhotoModal
+        isOpen={Boolean(editingPhoto)}
+        photo={editingPhoto}
+        onClose={() => setEditingPhoto(null)}
+        onSaved={() => {}}
       />
     </div>
   );

@@ -19,6 +19,7 @@ import DatePickerModal from '../../components/map/DatePickerModal';
 import TimePickerModal from '../../components/map/TimePickerModal';
 import TripReplayOverlay from '../../components/map/TripReplayOverlay';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
+import EditPhotoModal from '../../components/gallery/EditPhotoModal';
 import LogoHeader from '../../components/common/LogoHeader';
 import MapClusteringSystem, { createOverviewBoundsFit } from '../../domain/map/MapClusteringSystem';
 
@@ -69,6 +70,7 @@ export const MapPage = () => {
   // Fullscreen viewer
   const [fullScreenPhotos, setFullScreenPhotos] = useState([]);
   const [fullScreenIndex, setFullScreenIndex] = useState(0);
+  const [editingPhoto, setEditingPhoto] = useState(null);
 
   const { isSyncing, triggerSync } = useSyncStatus();
   const { clusterRadius, ensureLoadedRadius, changeClusterRadius } = useClusterRadius();
@@ -737,6 +739,7 @@ export const MapPage = () => {
             setSelectedNode(null);
             setSelectedTripPhoto(null);
           }}
+          onEdit={(photo) => setEditingPhoto(photo)}
           onViewFull={() => {
             setFullScreenPhotos([selectedPhotoForCard]);
             setFullScreenIndex(0);
@@ -765,6 +768,45 @@ export const MapPage = () => {
         initialIndex={fullScreenIndex}
         isOpen={fullScreenPhotos.length > 0}
         onClose={() => setFullScreenPhotos([])}
+        onEdit={(photo) => setEditingPhoto(photo)}
+      />
+
+      {/* Edit Photo Details Modal */}
+      <EditPhotoModal
+        isOpen={Boolean(editingPhoto)}
+        photo={editingPhoto}
+        onClose={() => setEditingPhoto(null)}
+        onSaved={(updated) => {
+          if (updated) {
+            setFullScreenPhotos((prev) =>
+              prev.map((p) =>
+                (p.localPhotoId && p.localPhotoId === updated.localPhotoId) ||
+                (p.photoId && p.photoId === updated.photoId)
+                  ? { ...p, ...updated }
+                  : p
+              )
+            );
+            if (!updated.location) {
+              setSelectedNode(null);
+              setSelectedTripPhoto(null);
+            } else if (selectedNode?.photos?.[0]) {
+              setSelectedNode((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      photos: prev.photos.map((p) =>
+                        (p.localPhotoId && p.localPhotoId === updated.localPhotoId) ||
+                        (p.photoId && p.photoId === updated.photoId)
+                          ? { ...p, ...updated }
+                          : p
+                      ),
+                    }
+                  : null
+              );
+            }
+          }
+          fetchAndIndexClusters();
+        }}
       />
     </div>
   );

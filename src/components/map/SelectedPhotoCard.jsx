@@ -1,8 +1,8 @@
 import React from 'react';
-import { X, MapPin, Calendar, Maximize2, Shield } from 'lucide-react';
+import { X, MapPin, Calendar, Maximize2, Pencil } from 'lucide-react';
 import { format } from 'date-fns';
 
-export const SelectedPhotoCard = ({ photo, onClose, onViewFull }) => {
+export const SelectedPhotoCard = ({ photo, onClose, onViewFull, onEdit }) => {
   if (!photo) return null;
 
   const photoDate = photo.takenAt ? new Date(photo.takenAt) : null;
@@ -48,12 +48,22 @@ export const SelectedPhotoCard = ({ photo, onClose, onViewFull }) => {
             <div className="flex items-center gap-1.5 text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark truncate">
               <MapPin className="w-3.5 h-3.5 text-pinpic-teal dark:text-pinpic-teal-dark flex-shrink-0" />
               <span className="truncate">{locationText}</span>
+              {photo.isLocationEdited && (
+                <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 flex-shrink-0">
+                  Edited
+                </span>
+              )}
             </div>
 
             {photoDate && (
               <div className="flex items-center gap-1.5 text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark">
                 <Calendar className="w-3.5 h-3.5 text-pinpic-coral dark:text-pinpic-coral-dark flex-shrink-0" />
                 <span>{format(photoDate, 'MMM d, yyyy')}</span>
+                {photo.isDateEdited && (
+                  <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 flex-shrink-0">
+                    Edited
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -62,12 +72,23 @@ export const SelectedPhotoCard = ({ photo, onClose, onViewFull }) => {
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark">
               {photo.visibility || 'PUBLIC'}
             </span>
-            <button
-              onClick={onViewFull}
-              className="text-xs font-bold text-pinpic-coral dark:text-pinpic-coral-dark hover:underline flex items-center gap-1"
-            >
-              View Full
-            </button>
+            <div className="flex items-center gap-3">
+              {onEdit && (
+                <button
+                  onClick={() => onEdit(photo)}
+                  className="text-xs font-bold text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark hover:text-pinpic-coral flex items-center gap-1"
+                >
+                  <Pencil className="w-3 h-3" />
+                  Edit
+                </button>
+              )}
+              <button
+                onClick={onViewFull}
+                className="text-xs font-bold text-pinpic-coral dark:text-pinpic-coral-dark hover:underline flex items-center gap-1"
+              >
+                View Full
+              </button>
+            </div>
           </div>
         </div>
       </div>
