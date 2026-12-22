@@ -11,6 +11,7 @@ import { useClusterRadius } from '../../hooks/useClusterRadius';
 import PinPicMapContainer from '../../components/map/PinPicMapContainer';
 import PinPicClusterMarker, { TripStopMarker } from '../../components/map/PinPicClusterMarker';
 import DroppedPinMarker from '../../components/map/DroppedPinMarker';
+import LocationSearchBar from '../../components/map/LocationSearchBar';
 import ClusterRadiusControl from '../../components/map/ClusterRadiusControl';
 import SelectedPhotoCard from '../../components/map/SelectedPhotoCard';
 import SelectedClusterSheet from '../../components/map/SelectedClusterSheet';
@@ -41,6 +42,7 @@ export const MapPage = () => {
   // Selection state
   const [selectedNode, setSelectedNode] = useState(null);
   const [selectedClusterDetail, setSelectedClusterDetail] = useState(null);
+  const [searchedLocationPin, setSearchedLocationPin] = useState(null);
 
   // URL Search Params (Collection Filter & Replay)
   const [searchParams, setSearchParams] = useSearchParams();
@@ -283,8 +285,42 @@ export const MapPage = () => {
     } else {
       setSelectedNode(null);
       setSelectedClusterDetail(null);
+      setSearchedLocationPin(null);
     }
   };
+
+  const handleSelectSearchLocation = useCallback(
+    (location) => {
+      if (!location || location.latitude == null || location.longitude == null) return;
+
+      const coords = { lat: location.latitude, lng: location.longitude };
+      hasAutoCenteredRef.current = true;
+      setMapCenter(coords);
+      setMapZoom(14);
+      setSelectedNode(null);
+      setSelectedClusterDetail(null);
+
+      if (addPhotoMode === 'SELECT_LOCATION' || addPhotoMode === 'LOCATION_SELECTED') {
+        setSelectedAddPhotoLocation(coords);
+        setAddPhotoMode('LOCATION_SELECTED');
+        setSearchedLocationPin(null);
+      } else if (addPhotoMode === 'PHOTOS_SELECTED') {
+        setSelectedAddPhotoLocation(coords);
+        setSearchedLocationPin(null);
+      } else {
+        setSearchedLocationPin({
+          ...coords,
+          name: location.name,
+          displayName: location.displayName,
+        });
+      }
+    },
+    [addPhotoMode]
+  );
+
+  const handleClearSearchLocation = useCallback(() => {
+    setSearchedLocationPin(null);
+  }, []);
 
   // Step 2 & Step 3: Handle photos selected from file picker
   const handleSelectPhotos = (files) => {
@@ -491,6 +527,16 @@ export const MapPage = () => {
         )}
       </div>
 
+      {/* Floating Location Search Bar */}
+      {!activeTrip && (
+        <div className="absolute top-[116px] left-4 right-4 sm:top-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-full sm:max-w-sm z-40 pointer-events-none">
+          <LocationSearchBar
+            onSelectLocation={handleSelectSearchLocation}
+            onClear={handleClearSearchLocation}
+          />
+        </div>
+      )}
+
       {/* Active Collection / Story Banner */}
       {activeTrip && (() => {
         const isRouteType = activeTrip.type === 'trip' || activeTrip.type === 'day_out';
@@ -601,6 +647,7 @@ export const MapPage = () => {
             onClick={() => {
               setSelectedNode(null);
               setSelectedClusterDetail(null);
+              setSearchedLocationPin(null);
               setAddPhotoMode('SELECT_LOCATION');
             }}
             className="flex items-center gap-2 py-3.5 px-5 rounded-full bg-pinpic-coral hover:bg-pinpic-coral/95 text-white font-bold shadow-xl shadow-pinpic-coral/30 hover:scale-105 active:scale-95 transition-all"
@@ -670,6 +717,10 @@ export const MapPage = () => {
             position={selectedAddPhotoLocation}
             onDragEnd={(newPos) => setSelectedAddPhotoLocation(newPos)}
           />
+        )}
+
+        {addPhotoMode === 'NONE' && searchedLocationPin && (
+          <DroppedPinMarker position={searchedLocationPin} />
         )}
       </PinPicMapContainer>
 
