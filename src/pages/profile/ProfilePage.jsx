@@ -140,7 +140,7 @@ export const ProfilePage = () => {
               className="relative aspect-square rounded-xl overflow-hidden bg-black/5 cursor-pointer group shadow-sm hover:opacity-90"
             >
               <img
-                src={photo.downloadUrl || photo.url}
+                src={photo.photoUrl || photo.url}
                 alt={photo.name || 'Photo'}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                 loading="lazy"

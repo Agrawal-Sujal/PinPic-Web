@@ -112,7 +112,7 @@ export const OtherUserMapPage = () => {
     leaves.forEach((leaf) => {
       if (leaf.originalCluster?.photos) {
         photos.push(...leaf.originalCluster.photos);
-      } else if (leaf.originalCluster?.downloadUrl) {
+      } else if (leaf.originalCluster?.photoUrl) {
         photos.push(leaf.originalCluster);
       }
     });
@@ -121,7 +121,7 @@ export const OtherUserMapPage = () => {
       photos.push({
         photoId: node.pointId || String(node.id),
         name: 'Shared Moment',
-        downloadUrl: node.thumbnailUrl,
+        photoUrl: node.thumbnailUrl,
         location: { latitude: node.lat, longitude: node.lon },
       });
     }
@@ -140,7 +140,7 @@ export const OtherUserMapPage = () => {
     ? {
         photoId: selectedNode.pointId || String(selectedNode.id),
         name: selectedNode.originalCluster?.photos?.[0]?.name || 'Shared Moment',
-        downloadUrl: selectedNode.thumbnailUrl,
+        photoUrl: selectedNode.thumbnailUrl,
         location: { latitude: selectedNode.lat, longitude: selectedNode.lon },
         takenAt: selectedNode.originalCluster?.photos?.[0]?.takenAt || null,
         visibility: selectedNode.originalCluster?.visibility || 'PUBLIC',

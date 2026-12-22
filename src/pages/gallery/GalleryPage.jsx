@@ -299,7 +299,7 @@ export const GalleryPage = () => {
                 }`}
               >
                 <img
-                  src={photo.downloadUrl || photo.url}
+                  src={photo.photoUrl || photo.url}
                   alt={photo.name || 'Photo'}
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   loading="lazy"

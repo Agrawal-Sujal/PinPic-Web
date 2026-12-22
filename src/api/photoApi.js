@@ -4,7 +4,7 @@ import axios from 'axios';
 export const photoApi = {
   initiateUpload: async (filename) => {
     const response = await api.post('/photos/initiate-upload', { name: filename });
-    return response.data; // { s3Key, presignedUrl }
+    return response.data; // { photoUrl, presignedUrl }
   },
 
   uploadToS3: async (presignedUrl, file) => {
@@ -14,17 +14,6 @@ export const photoApi = {
         'Content-Type': file.type || 'image/jpeg',
       },
     });
-  },
-
-  confirmUpload: async ({ s3Key, name, takenAt, location, clusterId }) => {
-    const response = await api.post('/photos/confirm-upload', {
-      s3Key,
-      name,
-      takenAt,
-      location,
-      clusterId,
-    });
-    return response.data;
   },
 
   deletePhoto: async (photoId) => {
@@ -44,13 +33,6 @@ export const photoApi = {
 
   getUserClusters: async (userId) => {
     const response = await api.get(`/photos/user/${userId}/clusters`);
-    return response.data;
-  },
-
-  getPresignedUrl: async (s3Key) => {
-    const response = await api.get('/s3/presigned-url', {
-      params: { objectKey: s3Key },
-    });
     return response.data;
   },
 };

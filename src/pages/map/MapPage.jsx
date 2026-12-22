@@ -222,7 +222,7 @@ export const MapPage = () => {
     leaves.forEach((leaf) => {
       if (leaf.originalCluster?.photos) {
         photos.push(...leaf.originalCluster.photos);
-      } else if (leaf.originalCluster?.downloadUrl) {
+      } else if (leaf.originalCluster?.photoUrl) {
         photos.push(leaf.originalCluster);
       }
     });
@@ -231,7 +231,7 @@ export const MapPage = () => {
       photos.push({
         photoId: node.pointId || String(node.id),
         name: 'Pinned Memory',
-        downloadUrl: node.thumbnailUrl,
+        photoUrl: node.thumbnailUrl,
         location: { latitude: node.lat, longitude: node.lon },
       });
     }
@@ -443,7 +443,7 @@ export const MapPage = () => {
     ? {
         photoId: selectedTripPhoto.photoId,
         name: selectedTripPhoto.name,
-        downloadUrl: selectedTripPhoto.photoUrl || selectedTripPhoto.downloadUrl,
+        photoUrl: selectedTripPhoto.photoUrl,
         location: selectedTripPhoto.location,
         takenAt: selectedTripPhoto.takenAt,
         visibility: selectedTripPhoto.visibility || 'PUBLIC',
@@ -452,7 +452,7 @@ export const MapPage = () => {
     ? {
         photoId: selectedNode.pointId || String(selectedNode.id),
         name: selectedNode.originalCluster?.photos?.[0]?.name || 'Pinned Memory',
-        downloadUrl: selectedNode.thumbnailUrl,
+        photoUrl: selectedNode.thumbnailUrl,
         location: { latitude: selectedNode.lat, longitude: selectedNode.lon },
         takenAt: selectedNode.originalCluster?.photos?.[0]?.takenAt || null,
         visibility: selectedNode.originalCluster?.visibility || 'PUBLIC',

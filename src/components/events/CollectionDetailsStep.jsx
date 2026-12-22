@@ -208,7 +208,7 @@ export const CollectionDetailsStep = ({
                 }`}
               >
                 <img
-                  src={photo.photoUrl || photo.downloadUrl}
+                  src={photo.photoUrl}
                   alt={photo.name}
                   className="w-full h-full object-cover"
                 />

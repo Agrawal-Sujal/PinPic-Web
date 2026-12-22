@@ -41,7 +41,7 @@ export const DayOutStoryLayout = ({ collection, onReload }) => {
   if (!collection) return null;
 
   const allPhotos = collection.photos || [];
-  const coverUrl = collection.coverPhoto?.photoUrl || collection.coverPhoto?.downloadUrl;
+  const coverUrl = collection.coverPhoto?.photoUrl;
   const stops = collection.stops || [];
 
   const handleOpenViewer = (photo) => {
@@ -280,7 +280,7 @@ export const DayOutStoryLayout = ({ collection, onReload }) => {
                         className="group relative aspect-square rounded-2xl overflow-hidden bg-black/5 cursor-pointer shadow-sm hover:shadow-md transition-all select-none"
                       >
                         <img
-                          src={photo.photoUrl || photo.downloadUrl}
+                          src={photo.photoUrl}
                           alt={photo.name}
                           onClick={() => handleOpenViewer(photo)}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -351,7 +351,7 @@ export const DayOutStoryLayout = ({ collection, onReload }) => {
             <div className="grid grid-cols-3 gap-2 pt-1">
               {allPhotos.slice(0, 3).map((p) => (
                 <div key={p.photoId} className="aspect-square rounded-xl overflow-hidden shadow-md">
-                  <img src={p.photoUrl || p.downloadUrl} alt="" className="w-full h-full object-cover" />
+                  <img src={p.photoUrl} alt="" className="w-full h-full object-cover" />
                 </div>
               ))}
             </div>

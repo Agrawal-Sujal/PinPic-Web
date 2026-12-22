@@ -125,7 +125,7 @@ export const PinPicClusterMarker = ({ node, isSelected = false, isDimmed = false
  * Creates custom pin icon specifically for trip replay & trip path stops
  */
 export function createTripStopDivIcon(photo, index, isCurrentReplay = false, isSelected = false) {
-  const thumbUrl = photo.photoUrl || photo.downloadUrl;
+  const thumbUrl = photo.photoUrl;
   const badgeText = `#${index + 1}`;
   const borderColor = isCurrentReplay ? '#f56a41' : (isSelected ? '#1D9E75' : '#f56a41');
   const bgImage = thumbUrl

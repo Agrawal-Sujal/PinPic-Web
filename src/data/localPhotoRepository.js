@@ -51,7 +51,7 @@ const withPendingVersion = (existing, patch = {}) => ({
 
 /**
  * Helper to resolve photo display URL:
- * Prefers local fileBlob ObjectURL (cached in IndexedDB) -> downloadUrl (from cloud) -> previewUrl
+ * Prefers local fileBlob ObjectURL (cached in IndexedDB) -> photoUrl (from cloud) -> previewUrl
  */
 export const resolvePhotoUrl = (photo) => {
   if (!photo) return null;
@@ -71,8 +71,8 @@ export const resolvePhotoUrl = (photo) => {
   }
   // 2. Fall back to temporary previewUrl (e.g. freshly selected file before save)
   if (photo.previewUrl) return photo.previewUrl;
-  // 3. Fall back to temporary in-memory photoUrl or downloadUrl if provided
-  return photo.photoUrl || photo.downloadUrl || null;
+  // 3. Fall back to permanent public photoUrl from cloud if provided
+  return photo.photoUrl || null;
 };
 
 export const localPhotoRepository = {
@@ -101,7 +101,6 @@ export const localPhotoRepository = {
       photoId: p.globalPhotoId || String(p.localPhotoId),
       clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
       photoUrl: resolvePhotoUrl(p),
-      downloadUrl: resolvePhotoUrl(p),
     }));
   },
 
@@ -117,7 +116,6 @@ export const localPhotoRepository = {
       photoId: photo.globalPhotoId || String(photo.localPhotoId),
       clusterId: photo.globalClusterId || (photo.clusterId ? String(photo.clusterId) : null),
       photoUrl: resolvePhotoUrl(photo),
-      downloadUrl: resolvePhotoUrl(photo),
     };
   },
 
@@ -140,7 +138,6 @@ export const localPhotoRepository = {
       photoId: p.globalPhotoId || String(p.localPhotoId),
       clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
       photoUrl: resolvePhotoUrl(p),
-      downloadUrl: resolvePhotoUrl(p),
     }));
   },
 
@@ -175,7 +172,6 @@ export const localPhotoRepository = {
           ...p,
           photoId: p.globalPhotoId || String(p.localPhotoId),
           clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
-          downloadUrl: resolvePhotoUrl(p),
           photoUrl: resolvePhotoUrl(p),
         }));
 
@@ -187,7 +183,6 @@ export const localPhotoRepository = {
                 ...thumbPhoto,
                 photoId: thumbPhoto.globalPhotoId || String(thumbPhoto.localPhotoId),
                 photoUrl: thumbUrl,
-                downloadUrl: thumbUrl,
               }
             : null,
           thumbnailUrl: thumbUrl,
@@ -208,12 +203,12 @@ export const localPhotoRepository = {
     let localId;
 
     await db.transaction('rw', [db.photos], async () => {
-      const { downloadUrl, ...cleanData } = photoData || {};
+      const cleanData = photoData || {};
       localId = await db.photos.add({
         ...cleanData,
         globalPhotoId: cleanData.globalPhotoId || null,
         fileBlob: cleanData.file || cleanData.fileBlob || null,
-        s3Key: cleanData.s3Key || null,
+        photoUrl: cleanData.photoUrl || null,
         visibility: cleanData.visibility || 'PRIVATE',
         takenAt: cleanData.takenAt || now,
         editedAt: cleanData.editedAt || now,
@@ -292,7 +287,7 @@ export const localPhotoRepository = {
           visibility,
           fileBlob: p.file || p.fileBlob || null,
           previewUrl: p.previewUrl || null,
-          s3Key: p.s3Key || null,
+          photoUrl: p.photoUrl || null,
           ...NEW_LOCAL_SYNC_FIELDS,
         });
 
@@ -401,7 +396,7 @@ export const localPhotoRepository = {
               visibility,
               fileBlob: file,
               previewUrl,
-              s3Key: null,
+              photoUrl: null,
               ...NEW_LOCAL_SYNC_FIELDS,
             });
 
@@ -425,7 +420,7 @@ export const localPhotoRepository = {
               visibility,
               fileBlob: file,
               previewUrl,
-              s3Key: null,
+              photoUrl: null,
               ...NEW_LOCAL_SYNC_FIELDS,
             });
 

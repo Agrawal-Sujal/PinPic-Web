@@ -90,7 +90,7 @@ export const PhotoSelectionStep = ({ selectedPhotoIds, onTogglePhoto, onSelectAl
                 }`}
               >
                 <img
-                  src={photo.photoUrl || photo.downloadUrl}
+                  src={photo.photoUrl}
                   alt={photo.name || 'Photo'}
                   className="w-full h-full object-cover"
                   loading="lazy"
