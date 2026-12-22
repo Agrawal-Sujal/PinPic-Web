@@ -28,7 +28,7 @@ export const AddPhotoModal = ({ isOpen, onClose, initialLocation, onPhotoUploade
 
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
-    setName(file.name.replace(/\.[^/.]+$/, ''));
+    setName(file.name);
 
     // Try extracting EXIF/XMP GPS coordinates and taken date
     try {
