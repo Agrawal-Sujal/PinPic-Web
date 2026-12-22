@@ -15,6 +15,7 @@ import {
   Maximize2,
   Minimize2,
   Check,
+  RotateCcw,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useTheme } from '../../context/ThemeContext';
@@ -229,6 +230,34 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
     setLongitude('');
     setLocationName('');
     setFlyTarget(null);
+    setErrorMsg('');
+  };
+
+  const handleResetLocation = () => {
+    if (photo.location?.latitude != null && photo.location?.longitude != null) {
+      const lat = Number(photo.location.latitude);
+      const lng = Number(photo.location.longitude);
+      setLatitude(String(lat.toFixed(6)));
+      setLongitude(String(lng.toFixed(6)));
+      setLocationName(photo.location.locationName || '');
+      setFlyTarget({ lat, lng, zoom: 13, key: Date.now() });
+    } else {
+      setLatitude('');
+      setLongitude('');
+      setLocationName(photo.location?.locationName || '');
+      setFlyTarget(null);
+    }
+    setErrorMsg('');
+  };
+
+  const handleResetToOriginalLocation = () => {
+    if (photo.originalLatitude == null || photo.originalLongitude == null) return;
+    const lat = Number(photo.originalLatitude);
+    const lng = Number(photo.originalLongitude);
+    setLatitude(String(lat.toFixed(6)));
+    setLongitude(String(lng.toFixed(6)));
+    setLocationName(photo.originalLocationName || '');
+    setFlyTarget({ lat, lng, zoom: 13, key: Date.now() });
     setErrorMsg('');
   };
 
@@ -579,7 +608,7 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setShowMap((prev) => !prev)}
@@ -589,16 +618,42 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
                   <span>{showMap ? 'Hide Map Picker' : 'Pick on Map'}</span>
                 </button>
 
-                {(latitude !== '' || longitude !== '' || locationName !== '') && (
-                  <button
-                    type="button"
-                    onClick={handleClearLocation}
-                    className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl text-red-500 hover:bg-red-500/10 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Remove Location</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {locationWillChange ? (
+                    <button
+                      type="button"
+                      onClick={handleResetLocation}
+                      className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset</span>
+                    </button>
+                  ) : (
+                    photo.isLocationEdited &&
+                    photo.originalLatitude != null &&
+                    photo.originalLongitude != null && (
+                      <button
+                        type="button"
+                        onClick={handleResetToOriginalLocation}
+                        className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset to Original</span>
+                      </button>
+                    )
+                  )}
+
+                  {(latitude !== '' || longitude !== '' || locationName !== '') && (
+                    <button
+                      type="button"
+                      onClick={handleClearLocation}
+                      className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl text-red-500 hover:bg-red-500/10 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Location</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {showMap && !isMapExpanded && renderMapPicker(false)}

@@ -170,6 +170,7 @@ export const localPhotoRepository = {
         const thumbUrl = resolvePhotoUrl(thumbPhoto);
         const formattedPhotos = clusterPhotos.map((p) => ({
           ...p,
+          name: p.photoName || p.name || 'Photo',
           photoId: p.globalPhotoId || String(p.localPhotoId),
           clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
           photoUrl: resolvePhotoUrl(p),
@@ -572,13 +573,21 @@ export const localPhotoRepository = {
     let updatedPhoto = null;
 
     await db.transaction('rw', [db.photos, db.clusters], async () => {
-      const numId = Number(photoId);
-      let existing = !Number.isNaN(numId) ? await db.photos.get(numId) : null;
-      if (!existing && photoId != null) {
-        existing = await db.photos.where('globalPhotoId').equals(photoId).first();
-      }
-      if (!existing && photoId != null) {
-        existing = await db.photos.where('globalPhotoId').equals(String(photoId)).first();
+      let existing = null;
+      if (photoId != null) {
+        const numId = Number(photoId);
+        if (!Number.isNaN(numId)) {
+          existing = await db.photos.get(numId);
+        }
+        if (!existing) {
+          existing = await db.photos.where('globalPhotoId').equals(photoId).first();
+        }
+        if (!existing) {
+          existing = await db.photos.where('globalPhotoId').equals(String(photoId)).first();
+        }
+        if (!existing && !Number.isNaN(numId)) {
+          existing = await db.photos.where('globalPhotoId').equals(numId).first();
+        }
       }
       if (!existing || existing.isDeleted) {
         throw new Error('Photo not found');
