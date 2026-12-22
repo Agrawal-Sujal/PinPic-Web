@@ -35,7 +35,7 @@ export const FullScreenImageViewer = ({
   const currentPhoto = photos[currentIndex];
   if (!currentPhoto) return null;
 
-  const imageUrl = currentPhoto.downloadUrl || currentPhoto.url || currentPhoto.localUri;
+  const imageUrl = currentPhoto.photoUrl || currentPhoto.url || currentPhoto.localUri;
   const photoDate = currentPhoto.takenAt ? new Date(currentPhoto.takenAt) : null;
   const locationText = currentPhoto.location?.locationName ||
     (currentPhoto.location?.latitude ? `${currentPhoto.location.latitude.toFixed(4)}, ${currentPhoto.location.longitude.toFixed(4)}` : null);

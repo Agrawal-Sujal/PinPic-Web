@@ -35,7 +35,7 @@ export const EventStoryLayout = ({ collection, onReload }) => {
   if (!collection) return null;
 
   const allPhotos = collection.photos || [];
-  const coverUrl = collection.coverPhoto?.photoUrl || collection.coverPhoto?.downloadUrl;
+  const coverUrl = collection.coverPhoto?.photoUrl;
   const timeBuckets = collection.timeBuckets || [];
 
   const handleOpenViewer = (photo) => {
@@ -262,7 +262,7 @@ export const EventStoryLayout = ({ collection, onReload }) => {
                         className="group relative aspect-square rounded-2xl overflow-hidden bg-black/5 cursor-pointer shadow-sm hover:shadow-md transition-all select-none"
                       >
                         <img
-                          src={photo.photoUrl || photo.downloadUrl}
+                          src={photo.photoUrl}
                           alt={photo.name}
                           onClick={() => handleOpenViewer(photo)}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"

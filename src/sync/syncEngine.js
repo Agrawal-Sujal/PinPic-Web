@@ -63,12 +63,6 @@ export const syncEngine = {
       const deviceId = await deviceService.getOrRegisterDeviceId(userId);
       if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
 
-      // Purge any legacy downloadUrls from local IndexedDB to avoid stale expired links
-      await db.photos
-        .filter((p) => Boolean(p.downloadUrl))
-        .modify({ downloadUrl: undefined })
-        .catch(() => {});
-
       // Phase 1: Push phase
       await syncEngine.pushLocalChanges(deviceId);
       if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
@@ -249,10 +243,10 @@ export const syncEngine = {
 
       for (const photo of batch) {
         const localId = photo.localPhotoId;
-        let s3Key = photo.s3Key;
+        let photoUrl = photo.photoUrl;
         let fileBlob = photo.fileBlob;
 
-        if (!s3Key && !fileBlob && photo.previewUrl?.startsWith('blob:')) {
+        if (!photoUrl && !fileBlob && photo.previewUrl?.startsWith('blob:')) {
           try {
             const blobRes = await fetch(photo.previewUrl);
             fileBlob = await blobRes.blob();
@@ -261,20 +255,20 @@ export const syncEngine = {
           }
         }
 
-        if (!s3Key && fileBlob) {
+        if (!photoUrl && fileBlob) {
           try {
             console.log(`[SyncEngine] Initiating presigned S3 upload for photo ${localId} (${photo.photoName})...`);
             const initRes = await photoApi.initiateUpload(photo.photoName || 'photo.jpg');
-            if (!initRes?.presignedUrl || !initRes?.s3Key) {
+            if (!initRes?.presignedUrl || !initRes?.photoUrl) {
               throw new Error('Invalid presigned upload response from server');
             }
 
             await photoApi.uploadToS3(initRes.presignedUrl, fileBlob);
-            s3Key = initRes.s3Key;
+            photoUrl = initRes.photoUrl;
 
-            // Update s3Key WITHOUT bumping localVersion or changing syncStatus
-            await db.photos.update(localId, { s3Key });
-            console.log(`[SyncEngine] S3 upload successful for photo ${localId}, s3Key: ${s3Key}`);
+            // Update photoUrl WITHOUT bumping localVersion or changing syncStatus
+            await db.photos.update(localId, { photoUrl });
+            console.log(`[SyncEngine] S3 upload successful for photo ${localId}, photoUrl: ${photoUrl}`);
           } catch (err) {
             console.error(`[SyncEngine] S3 upload failed for photo ${localId}:`, err);
             skippedPhotoIds.add(localId);
@@ -296,7 +290,7 @@ export const syncEngine = {
           globalPhotoId: photo.globalPhotoId || null,
           globalClusterId,
           name: photo.photoName,
-          s3Key,
+          photoUrl,
           takenAt: photo.takenAt,
           editedAt: photo.editedAt,
           location: photo.location
@@ -476,12 +470,12 @@ export const syncEngine = {
 
       // Pre-download image blobs for non-echo, non-deleted photos
       const externalPhotosWithUrls = photos.filter(
-        (p) => !p.isEcho && !p.isDeleted && p.downloadUrl
+        (p) => !p.isEcho && !p.isDeleted && p.photoUrl
       );
       const downloadedBlobs = new Map();
       await Promise.all(
         externalPhotosWithUrls.map(async (p) => {
-          const blob = await downloadImageBlob(p.downloadUrl);
+          const blob = await downloadImageBlob(p.photoUrl);
           if (blob) downloadedBlobs.set(p.photoId, blob);
         })
       );
@@ -591,8 +585,7 @@ export const syncEngine = {
                 }
                 if (p.location) updates.location = p.location;
                 if (p.visibility && existing.visibility !== p.visibility) updates.visibility = p.visibility;
-                if (p.s3Key && existing.s3Key !== p.s3Key) updates.s3Key = p.s3Key;
-                if (existing.downloadUrl) updates.downloadUrl = undefined;
+                if (p.photoUrl && existing.photoUrl !== p.photoUrl) updates.photoUrl = p.photoUrl;
                 if (blob) {
                   updates.fileBlob = blob;
                   revokeBlobUrl(existing.localPhotoId);
@@ -611,7 +604,7 @@ export const syncEngine = {
                 globalClusterId: p.clusterId || null,
                 userId: userId || 'unknown',
                 photoName: p.name || 'Photo',
-                s3Key: p.s3Key || null,
+                photoUrl: p.photoUrl || null,
                 takenAt: p.takenAt || new Date().toISOString(),
                 editedAt: p.editedAt || new Date().toISOString(),
                 location: p.location || null,
@@ -644,20 +637,19 @@ export const syncEngine = {
   /**
    * Phase 4: Download and cache image binary Blobs into IndexedDB (db.photos)
    * for any photos that were synced from the cloud but don't have fileBlob stored locally yet.
-   * Fetches fresh presigned URLs on demand via photoApi.getPresignedUrl(s3Key) or in-memory URLs.
+   * Downloads blobs from permanent public photoUrl or in-memory URLs.
    * Ephemeral download URLs are NEVER permanently stored in IndexedDB.
    */
   cachePendingPhotosBlobs: async (inMemoryUrlMap = null) => {
     if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return;
     try {
-      // Find active photos that have an s3Key (or in-memory / legacy URL) but no local fileBlob
+      // Find active photos that have a public photoUrl (or in-memory URL) but no local fileBlob
       const unCachedPhotos = await db.photos
         .filter(
           (p) =>
             !p.isDeleted &&
             !p.fileBlob &&
-            (Boolean(p.s3Key) ||
-              Boolean(p.downloadUrl) ||
+            (Boolean(p.photoUrl) ||
               Boolean(inMemoryUrlMap?.has(p.localPhotoId) || inMemoryUrlMap?.has(p.globalPhotoId)))
         )
         .toArray();
@@ -674,37 +666,18 @@ export const syncEngine = {
         const chunk = unCachedPhotos.slice(i, i + CONCURRENCY_LIMIT);
         await Promise.all(
           chunk.map(async (photo) => {
-            let downloadUrl =
+            const url =
+              photo.photoUrl ||
               inMemoryUrlMap?.get(photo.localPhotoId) ||
               inMemoryUrlMap?.get(photo.globalPhotoId) ||
               null;
 
-            // If no in-memory URL, fetch a fresh, unexpired presigned URL from backend via s3Key
-            if (!downloadUrl && photo.s3Key) {
-              try {
-                downloadUrl = await photoApi.getPresignedUrl(photo.s3Key);
-              } catch (e) {
-                console.warn(`[SyncEngine] Could not get fresh presigned URL for photo ${photo.localPhotoId}:`, e);
-              }
-            }
+            if (!url) return;
 
-            // Fallback: legacy downloadUrl on record (if any)
-            if (!downloadUrl && photo.downloadUrl) {
-              downloadUrl = photo.downloadUrl;
-            }
-
-            if (!downloadUrl) return;
-
-            const blob = await downloadImageBlob(downloadUrl);
+            const blob = await downloadImageBlob(url);
             if (blob) {
-              await db.photos.update(photo.localPhotoId, {
-                fileBlob: blob,
-                downloadUrl: undefined, // ensure legacy downloadUrl is purged from DB
-              });
+              await db.photos.update(photo.localPhotoId, { fileBlob: blob });
               cachedCount++;
-            } else if (photo.downloadUrl) {
-              // If legacy downloadUrl failed, purge it so it doesn't keep failing
-              await db.photos.update(photo.localPhotoId, { downloadUrl: undefined });
             }
           })
         );

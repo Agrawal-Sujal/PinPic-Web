@@ -40,7 +40,7 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
   if (!collection) return null;
 
   const allPhotos = collection.photos || [];
-  const coverUrl = collection.coverPhoto?.photoUrl || collection.coverPhoto?.downloadUrl;
+  const coverUrl = collection.coverPhoto?.photoUrl;
   const earlierVisits = collection.earlierVisits || [];
 
   const handleOpenViewer = (photo) => {
@@ -283,7 +283,7 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
                   className="group relative aspect-square rounded-2xl overflow-hidden bg-black/5 cursor-pointer shadow-sm hover:shadow-md transition-all select-none"
                 >
                   <img
-                    src={photo.photoUrl || photo.downloadUrl}
+                    src={photo.photoUrl}
                     alt={photo.name}
                     onClick={() => handleOpenViewer(photo)}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -365,7 +365,7 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
                     <div className="w-12 h-12 rounded-xl overflow-hidden bg-black/10 flex-shrink-0">
                       {item.coverPhoto ? (
                         <img
-                          src={item.coverPhoto.photoUrl || item.coverPhoto.downloadUrl}
+                          src={item.coverPhoto.photoUrl}
                           alt={item.title}
                           className="w-full h-full object-cover"
                         />

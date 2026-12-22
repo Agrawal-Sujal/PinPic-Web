@@ -206,7 +206,6 @@ export const localCollectionRepository = {
             photoId: p.globalPhotoId || String(p.localPhotoId),
             clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
             photoUrl: resolvedUrl,
-            downloadUrl: resolvedUrl,
           });
         }
       }
@@ -233,7 +232,6 @@ export const localCollectionRepository = {
       name: p.photoName || p.name || 'Photo',
       photoId: p.globalPhotoId || String(p.localPhotoId),
       photoUrl: resolvedUrl,
-      downloadUrl: resolvedUrl,
     };
   },
 

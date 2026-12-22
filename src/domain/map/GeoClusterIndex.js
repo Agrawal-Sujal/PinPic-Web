@@ -109,7 +109,7 @@ export class GeoClusterIndex {
     const thumb =
       point.thumbnail?.photoUrl ||
       point.thumbnailUrl ||
-      point.photos?.[0]?.downloadUrl ||
+      point.photos?.[0]?.photoUrl ||
       point.photos?.[0]?.url ||
       null;
 
@@ -181,7 +181,7 @@ export class GeoClusterIndex {
         const thumb =
           p.thumbnail?.photoUrl ||
           p.thumbnailUrl ||
-          p.photos?.[0]?.downloadUrl ||
+          p.photos?.[0]?.photoUrl ||
           p.photos?.[0]?.url ||
           null;
 

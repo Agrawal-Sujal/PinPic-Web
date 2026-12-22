@@ -104,7 +104,7 @@ export const EventsPage = () => {
           /* Collections Grid */
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {collections.map((item) => {
-              const coverUrl = item.coverPhoto?.photoUrl || item.coverPhoto?.downloadUrl;
+              const coverUrl = item.coverPhoto?.photoUrl;
               const dateText =
                 item.startDate && item.endDate
                   ? format(new Date(item.startDate), 'MMM d, yyyy') ===

@@ -85,7 +85,7 @@ export const TripReplayOverlay = ({
           className="relative w-20 h-20 rounded-2xl overflow-hidden bg-black/10 flex-shrink-0 cursor-pointer shadow-md group"
         >
           <img
-            src={currentPhoto.photoUrl || currentPhoto.downloadUrl}
+            src={currentPhoto.photoUrl}
             alt={currentPhoto.name}
             className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
           />

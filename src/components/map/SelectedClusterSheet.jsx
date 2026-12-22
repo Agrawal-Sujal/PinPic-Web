@@ -41,7 +41,7 @@ export const SelectedClusterSheet = ({ cluster, onClose, onSelectPhoto }) => {
               className="relative aspect-square rounded-xl overflow-hidden bg-black/5 cursor-pointer group shadow-sm hover:ring-2 hover:ring-pinpic-coral transition-all"
             >
               <img
-                src={photo.downloadUrl || photo.url}
+                src={photo.photoUrl || photo.url}
                 alt={photo.name || 'Photo'}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
               />
