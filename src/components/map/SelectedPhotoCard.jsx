@@ -20,7 +20,7 @@ export const SelectedPhotoCard = ({ photo, onClose, onViewFull, onEdit }) => {
           className="relative w-24 h-24 rounded-2xl overflow-hidden bg-black/5 flex-shrink-0 cursor-pointer group shadow-sm"
         >
           <img
-            src={photo.photoUrl || photo.url}
+            src={photo.displayPreviewUrl || photo.previewPhotoUrl || photo.photoUrl || photo.url}
             alt={photo.name || 'Photo'}
             className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
           />

@@ -1,6 +1,7 @@
 import db from '../db/appDatabase';
 import syncScheduler from '../sync/syncScheduler';
 import { extractPhotoMetadata } from '../utils/exifMetadata';
+import { generateImageVariants } from '../utils/imageCompression';
 
 // Custom event target for notifying UI when local data changes
 const eventTarget = new EventTarget();
@@ -17,13 +18,16 @@ const blobUrlCache = new Map();
  */
 export const revokeBlobUrl = (key) => {
   if (!key) return;
-  const url = blobUrlCache.get(String(key));
-  if (url) {
-    try {
-      URL.revokeObjectURL(url);
-    } catch (_) {}
-    blobUrlCache.delete(String(key));
-  }
+  const k = String(key);
+  [k, `prev:${k}`, `thumb:${k}`].forEach((cacheKey) => {
+    const url = blobUrlCache.get(cacheKey);
+    if (url) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (_) {}
+      blobUrlCache.delete(cacheKey);
+    }
+  });
 };
 
 /**
@@ -53,27 +57,74 @@ const withPendingVersion = (existing, patch = {}) => ({
  * Helper to resolve photo display URL:
  * Prefers local fileBlob ObjectURL (cached in IndexedDB) -> photoUrl (from cloud) -> previewUrl
  */
+const blobToCachedUrl = (blob, cacheKey) => {
+  if (!blob) return null;
+  if (cacheKey && blobUrlCache.has(cacheKey)) {
+    return blobUrlCache.get(cacheKey);
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    if (cacheKey) blobUrlCache.set(cacheKey, url);
+    return url;
+  } catch (err) {
+    console.warn('Failed to create object URL from blob:', err);
+    return null;
+  }
+};
+
 export const resolvePhotoUrl = (photo) => {
   if (!photo) return null;
   // 1. Prefer local binary Blob cached/stored in IndexedDB
   if (photo.fileBlob) {
     const key = String(photo.localPhotoId || photo.globalPhotoId || '');
-    if (key && blobUrlCache.has(key)) {
-      return blobUrlCache.get(key);
-    }
-    try {
-      const url = URL.createObjectURL(photo.fileBlob);
-      if (key) blobUrlCache.set(key, url);
-      return url;
-    } catch (err) {
-      console.warn('Failed to create object URL from fileBlob:', err);
-    }
+    const url = blobToCachedUrl(photo.fileBlob, key);
+    if (url) return url;
   }
   // 2. Fall back to temporary previewUrl (e.g. freshly selected file before save)
   if (photo.previewUrl) return photo.previewUrl;
   // 3. Fall back to permanent public photoUrl from cloud if provided
   return photo.photoUrl || null;
 };
+
+/**
+ * Resolves the best Preview URL (<=1080px WebP) for gallery grids / cards,
+ * falling back to Original.
+ */
+export const resolvePreviewUrl = (photo) => {
+  if (!photo) return null;
+  if (photo.previewBlob) {
+    const key = String(photo.localPhotoId || photo.globalPhotoId || '');
+    const url = blobToCachedUrl(photo.previewBlob, key ? `prev:${key}` : '');
+    if (url) return url;
+  }
+  if (photo.previewPhotoUrl) return photo.previewPhotoUrl;
+  return resolvePhotoUrl(photo);
+};
+
+/**
+ * Resolves the best Thumbnail URL (<=256px WebP) for map marker icons,
+ * falling back to Preview then Original.
+ */
+export const resolveThumbnailUrl = (photo) => {
+  if (!photo) return null;
+  if (photo.thumbnailBlob) {
+    const key = String(photo.localPhotoId || photo.globalPhotoId || '');
+    const url = blobToCachedUrl(photo.thumbnailBlob, key ? `thumb:${key}` : '');
+    if (url) return url;
+  }
+  if (photo.thumbnailPhotoUrl) return photo.thumbnailPhotoUrl;
+  return resolvePreviewUrl(photo);
+};
+
+const formatPhotoRecord = (p) => ({
+  ...p,
+  name: p.photoName || p.name || 'Photo',
+  photoId: p.globalPhotoId || String(p.localPhotoId),
+  clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
+  photoUrl: resolvePhotoUrl(p),
+  displayPreviewUrl: resolvePreviewUrl(p),
+  displayThumbnailUrl: resolveThumbnailUrl(p),
+});
 
 export const localPhotoRepository = {
   /**
@@ -95,13 +146,7 @@ export const localPhotoRepository = {
       photos = photos.filter((p) => p.userId === userId);
     }
     photos.sort((a, b) => new Date(b.takenAt || 0) - new Date(a.takenAt || 0));
-    return photos.map((p) => ({
-      ...p,
-      name: p.photoName || p.name || 'Photo',
-      photoId: p.globalPhotoId || String(p.localPhotoId),
-      clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
-      photoUrl: resolvePhotoUrl(p),
-    }));
+    return photos.map(formatPhotoRecord);
   },
 
   /**
@@ -110,13 +155,7 @@ export const localPhotoRepository = {
   getPhotoById: async (localPhotoId) => {
     const photo = await db.photos.get(Number(localPhotoId));
     if (!photo || photo.isDeleted) return null;
-    return {
-      ...photo,
-      name: photo.photoName || photo.name || 'Photo',
-      photoId: photo.globalPhotoId || String(photo.localPhotoId),
-      clusterId: photo.globalClusterId || (photo.clusterId ? String(photo.clusterId) : null),
-      photoUrl: resolvePhotoUrl(photo),
-    };
+    return formatPhotoRecord(photo);
   },
 
   /**
@@ -132,13 +171,7 @@ export const localPhotoRepository = {
       photos = await db.photos.where('globalClusterId').equals(String(clusterId)).toArray();
     }
     const active = photos.filter((p) => !p.isDeleted);
-    return active.map((p) => ({
-      ...p,
-      name: p.photoName || p.name || 'Photo',
-      photoId: p.globalPhotoId || String(p.localPhotoId),
-      clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
-      photoUrl: resolvePhotoUrl(p),
-    }));
+    return active.map(formatPhotoRecord);
   },
 
   /**
@@ -167,14 +200,8 @@ export const localPhotoRepository = {
           thumbPhoto = clusterPhotos[0];
         }
 
-        const thumbUrl = resolvePhotoUrl(thumbPhoto);
-        const formattedPhotos = clusterPhotos.map((p) => ({
-          ...p,
-          name: p.photoName || p.name || 'Photo',
-          photoId: p.globalPhotoId || String(p.localPhotoId),
-          clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
-          photoUrl: resolvePhotoUrl(p),
-        }));
+        const thumbUrl = resolveThumbnailUrl(thumbPhoto);
+        const formattedPhotos = clusterPhotos.map(formatPhotoRecord);
 
         return {
           ...c,
@@ -184,6 +211,7 @@ export const localPhotoRepository = {
                 ...thumbPhoto,
                 photoId: thumbPhoto.globalPhotoId || String(thumbPhoto.localPhotoId),
                 photoUrl: thumbUrl,
+                displayThumbnailUrl: thumbUrl,
               }
             : null,
           thumbnailUrl: thumbUrl,
@@ -362,6 +390,7 @@ export const localPhotoRepository = {
 
         const photoName = file.name || `Photo ${index + 1}`;
         const previewUrl = URL.createObjectURL(file);
+        const variants = await generateImageVariants(file);
 
         // 3. Database persistence marked pending for sync
         if (location) {
@@ -391,8 +420,12 @@ export const localPhotoRepository = {
               location,
               visibility,
               fileBlob: file,
+              previewBlob: variants.previewBlob,
+              thumbnailBlob: variants.thumbnailBlob,
               previewUrl,
               photoUrl: null,
+              previewPhotoUrl: null,
+              thumbnailPhotoUrl: null,
               ...NEW_LOCAL_SYNC_FIELDS,
             });
 
@@ -415,8 +448,12 @@ export const localPhotoRepository = {
               location: null,
               visibility,
               fileBlob: file,
+              previewBlob: variants.previewBlob,
+              thumbnailBlob: variants.thumbnailBlob,
               previewUrl,
               photoUrl: null,
+              previewPhotoUrl: null,
+              thumbnailPhotoUrl: null,
               ...NEW_LOCAL_SYNC_FIELDS,
             });
 
@@ -763,7 +800,12 @@ export const localPhotoRepository = {
         // Immediately release fileBlob from IndexedDB to free local storage
         await db.photos.update(
           photo.localPhotoId,
-          withPendingVersion(photo, { isDeleted: true, fileBlob: null })
+          withPendingVersion(photo, {
+            isDeleted: true,
+            fileBlob: null,
+            previewBlob: null,
+            thumbnailBlob: null,
+          })
         );
       }
 
