@@ -3,6 +3,7 @@ import { syncApi } from '../api/syncApi';
 import { photoApi } from '../api/photoApi';
 import { deviceService } from '../services/deviceService';
 import { notifyRepositoryChanged, revokeBlobUrl } from '../data/localPhotoRepository';
+import { generateImageVariants } from '../utils/imageCompression';
 
 let isSyncRunning = false;
 let isSyncCancelled = false;
@@ -247,7 +248,11 @@ export const syncEngine = {
       for (const photo of batch) {
         const localId = photo.localPhotoId;
         let photoUrl = photo.photoUrl;
+        let previewPhotoUrl = photo.previewPhotoUrl || null;
+        let thumbnailPhotoUrl = photo.thumbnailPhotoUrl || null;
         let fileBlob = photo.fileBlob;
+        let previewBlob = photo.previewBlob || null;
+        let thumbnailBlob = photo.thumbnailBlob || null;
 
         if (!photoUrl && !fileBlob && photo.previewUrl?.startsWith('blob:')) {
           try {
@@ -255,6 +260,23 @@ export const syncEngine = {
             fileBlob = await blobRes.blob();
           } catch (e) {
             console.warn('[SyncEngine] Could not recover blob from previewUrl:', e);
+          }
+        }
+
+        // Ensure compressed variants exist locally before uploading
+        if (fileBlob && (!previewBlob || !thumbnailBlob)) {
+          try {
+            const variants = await generateImageVariants(fileBlob);
+            if (!previewBlob && variants.previewBlob) previewBlob = variants.previewBlob;
+            if (!thumbnailBlob && variants.thumbnailBlob) thumbnailBlob = variants.thumbnailBlob;
+            if (previewBlob || thumbnailBlob) {
+              await db.photos.update(localId, {
+                previewBlob: previewBlob || null,
+                thumbnailBlob: thumbnailBlob || null,
+              });
+            }
+          } catch (e) {
+            console.warn('[SyncEngine] Variant generation before upload failed:', e);
           }
         }
 
@@ -266,11 +288,30 @@ export const syncEngine = {
               throw new Error('Invalid presigned upload response from server');
             }
 
-            await photoApi.uploadToS3(initRes.presignedUrl, fileBlob);
+            const uploadTasks = [photoApi.uploadToS3(initRes.presignedUrl, fileBlob)];
+            if (initRes.previewPresignedUrl && previewBlob) {
+              uploadTasks.push(
+                photoApi.uploadToS3(initRes.previewPresignedUrl, previewBlob).then(() => {
+                  previewPhotoUrl = initRes.previewUrl || null;
+                })
+              );
+            }
+            if (initRes.thumbnailPresignedUrl && thumbnailBlob) {
+              uploadTasks.push(
+                photoApi.uploadToS3(initRes.thumbnailPresignedUrl, thumbnailBlob).then(() => {
+                  thumbnailPhotoUrl = initRes.thumbnailUrl || null;
+                })
+              );
+            }
+            await Promise.all(uploadTasks);
             photoUrl = initRes.photoUrl;
 
-            // Update photoUrl WITHOUT bumping localVersion or changing syncStatus
-            await db.photos.update(localId, { photoUrl });
+            // Update URLs WITHOUT bumping localVersion or changing syncStatus
+            await db.photos.update(localId, {
+              photoUrl,
+              previewPhotoUrl,
+              thumbnailPhotoUrl,
+            });
             console.log(`[SyncEngine] S3 upload successful for photo ${localId}, photoUrl: ${photoUrl}`);
           } catch (err) {
             console.error(`[SyncEngine] S3 upload failed for photo ${localId}:`, err);
@@ -294,6 +335,8 @@ export const syncEngine = {
           globalClusterId,
           name: photo.photoName,
           photoUrl,
+          previewUrl: previewPhotoUrl,
+          thumbnailUrl: thumbnailPhotoUrl,
           takenAt: photo.takenAt,
           editedAt: photo.editedAt,
           location: photo.location
@@ -313,6 +356,8 @@ export const syncEngine = {
           clearCluster: Boolean(photo.clearCluster),
           visibility: photo.visibility || 'PRIVATE',
           size: fileBlob?.size || null,
+          previewSize: previewBlob?.size || null,
+          thumbnailSize: thumbnailBlob?.size || null,
           isDeleted: false,
         });
       }
@@ -603,6 +648,8 @@ export const syncEngine = {
                 if (p.takenAt) updates.takenAt = p.takenAt;
                 if (p.visibility && existing.visibility !== p.visibility) updates.visibility = p.visibility;
                 if (p.photoUrl && existing.photoUrl !== p.photoUrl) updates.photoUrl = p.photoUrl;
+                if (p.previewUrl && existing.previewPhotoUrl !== p.previewUrl) updates.previewPhotoUrl = p.previewUrl;
+                if (p.thumbnailUrl && existing.thumbnailPhotoUrl !== p.thumbnailUrl) updates.thumbnailPhotoUrl = p.thumbnailUrl;
                 if (blob) {
                   updates.fileBlob = blob;
                   revokeBlobUrl(existing.localPhotoId);
@@ -622,6 +669,8 @@ export const syncEngine = {
                 userId: userId || 'unknown',
                 photoName: p.name || 'Photo',
                 photoUrl: p.photoUrl || null,
+                previewPhotoUrl: p.previewUrl || null,
+                thumbnailPhotoUrl: p.thumbnailUrl || null,
                 takenAt: p.takenAt || new Date().toISOString(),
                 editedAt: p.editedAt || new Date().toISOString(),
                 location: p.location || null,
@@ -666,14 +715,16 @@ export const syncEngine = {
   cachePendingPhotosBlobs: async (inMemoryUrlMap = null) => {
     if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return;
     try {
-      // Find active photos that have a public photoUrl (or in-memory URL) but no local fileBlob
+      // Find active photos missing any of their local binary blobs (Original, Preview, Thumbnail)
       const unCachedPhotos = await db.photos
         .filter(
           (p) =>
             !p.isDeleted &&
-            !p.fileBlob &&
-            (Boolean(p.photoUrl) ||
-              Boolean(inMemoryUrlMap?.has(p.localPhotoId) || inMemoryUrlMap?.has(p.globalPhotoId)))
+            ((!p.fileBlob &&
+              (Boolean(p.photoUrl) ||
+                Boolean(inMemoryUrlMap?.has(p.localPhotoId) || inMemoryUrlMap?.has(p.globalPhotoId)))) ||
+              (!p.previewBlob && Boolean(p.previewPhotoUrl)) ||
+              (!p.thumbnailBlob && Boolean(p.thumbnailPhotoUrl)))
         )
         .toArray();
 
@@ -689,17 +740,45 @@ export const syncEngine = {
         const chunk = unCachedPhotos.slice(i, i + CONCURRENCY_LIMIT);
         await Promise.all(
           chunk.map(async (photo) => {
-            const url =
-              photo.photoUrl ||
-              inMemoryUrlMap?.get(photo.localPhotoId) ||
-              inMemoryUrlMap?.get(photo.globalPhotoId) ||
-              null;
+            const updates = {};
+            const tasks = [];
 
-            if (!url) return;
+            if (!photo.fileBlob) {
+              const url =
+                photo.photoUrl ||
+                inMemoryUrlMap?.get(photo.localPhotoId) ||
+                inMemoryUrlMap?.get(photo.globalPhotoId) ||
+                null;
+              if (url) {
+                tasks.push(
+                  downloadImageBlob(url).then((blob) => {
+                    if (blob) updates.fileBlob = blob;
+                  })
+                );
+              }
+            }
 
-            const blob = await downloadImageBlob(url);
-            if (blob) {
-              await db.photos.update(photo.localPhotoId, { fileBlob: blob });
+            if (!photo.previewBlob && photo.previewPhotoUrl) {
+              tasks.push(
+                downloadImageBlob(photo.previewPhotoUrl).then((blob) => {
+                  if (blob) updates.previewBlob = blob;
+                })
+              );
+            }
+
+            if (!photo.thumbnailBlob && photo.thumbnailPhotoUrl) {
+              tasks.push(
+                downloadImageBlob(photo.thumbnailPhotoUrl).then((blob) => {
+                  if (blob) updates.thumbnailBlob = blob;
+                })
+              );
+            }
+
+            if (tasks.length === 0) return;
+            await Promise.all(tasks);
+
+            if (Object.keys(updates).length > 0) {
+              await db.photos.update(photo.localPhotoId, updates);
               cachedCount++;
             }
           })

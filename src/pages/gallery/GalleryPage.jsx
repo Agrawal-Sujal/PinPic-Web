@@ -386,7 +386,8 @@ export const GalleryPage = () => {
                 }`}
               >
                 <img
-                  src={photo.photoUrl || photo.url}
+                  src={photo.displayPreviewUrl || photo.previewPhotoUrl || photo.photoUrl || photo.url}
+                  decoding="async"
                   alt={photo.name || 'Photo'}
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   loading="lazy"
