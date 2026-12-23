@@ -3,7 +3,6 @@ import { syncApi } from '../api/syncApi';
 import { photoApi } from '../api/photoApi';
 import { deviceService } from '../services/deviceService';
 import { notifyRepositoryChanged, revokeBlobUrl } from '../data/localPhotoRepository';
-import { generateImageVariants } from '../utils/imageCompression';
 
 let isSyncRunning = false;
 let isSyncCancelled = false;
@@ -251,34 +250,8 @@ export const syncEngine = {
         let previewPhotoUrl = photo.previewPhotoUrl || null;
         let thumbnailPhotoUrl = photo.thumbnailPhotoUrl || null;
         let fileBlob = photo.fileBlob;
-        let previewBlob = photo.previewBlob || null;
-        let thumbnailBlob = photo.thumbnailBlob || null;
-
-        if (!photoUrl && !fileBlob && photo.previewUrl?.startsWith('blob:')) {
-          try {
-            const blobRes = await fetch(photo.previewUrl);
-            fileBlob = await blobRes.blob();
-          } catch (e) {
-            console.warn('[SyncEngine] Could not recover blob from previewUrl:', e);
-          }
-        }
-
-        // Ensure compressed variants exist locally before uploading
-        if (fileBlob && (!previewBlob || !thumbnailBlob)) {
-          try {
-            const variants = await generateImageVariants(fileBlob);
-            if (!previewBlob && variants.previewBlob) previewBlob = variants.previewBlob;
-            if (!thumbnailBlob && variants.thumbnailBlob) thumbnailBlob = variants.thumbnailBlob;
-            if (previewBlob || thumbnailBlob) {
-              await db.photos.update(localId, {
-                previewBlob: previewBlob || null,
-                thumbnailBlob: thumbnailBlob || null,
-              });
-            }
-          } catch (e) {
-            console.warn('[SyncEngine] Variant generation before upload failed:', e);
-          }
-        }
+        const previewBlob = photo.previewBlob || null;
+        const thumbnailBlob = photo.thumbnailBlob || null;
 
         if (!photoUrl && fileBlob) {
           try {
