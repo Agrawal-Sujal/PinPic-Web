@@ -3,7 +3,49 @@ import { Marker } from 'react-leaflet';
 import L from 'leaflet';
 
 /**
- * Creates custom HTML divIcon for Leaflet matching PinPic Android (MarkerIconFactory / PhotoMapMarker).
+ * Validates that an image URL uses a safe protocol (https:, http:, or blob:).
+ * Returns the normalized URL string or null if invalid/unsafe.
+ */
+function sanitizeImageUrl(url) {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
+    const parsed = new URL(trimmed, base);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'blob:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function appendThumbnailImage(container, thumbUrl) {
+  const safeUrl = sanitizeImageUrl(thumbUrl);
+  if (!safeUrl) return false;
+
+  const img = document.createElement('img');
+  img.src = safeUrl;
+  img.alt = '';
+  img.draggable = false;
+  img.style.width = '100%';
+  img.style.height = '100%';
+  img.style.objectFit = 'cover';
+  img.style.borderRadius = '9999px';
+  img.style.display = 'block';
+  img.style.pointerEvents = 'none';
+  container.appendChild(img);
+  return true;
+}
+
+/**
+ * Creates custom divIcon for Leaflet matching PinPic Android (MarkerIconFactory / PhotoMapMarker).
+ *
+ * Builds DOM nodes programmatically (no HTML string interpolation) and validates
+ * image URL protocols to prevent XSS / CSS injection.
  *
  * Renders:
  * - When count > 1 (Aggregate Cluster): Teal outline with photo count badge.
@@ -15,50 +57,55 @@ function createClusterDivIcon(node, isSelected = false, isDimmed = false) {
   const isCluster = count > 1;
   const thumbUrl = node.thumbnailUrl;
 
-  const dimStyles = isDimmed
-    ? 'opacity: 0.22; filter: grayscale(80%); pointer-events: auto; transition: opacity 0.3s;'
-    : 'transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);';
+  const root = document.createElement('div');
+  root.style.position = 'relative';
+  root.style.borderRadius = '9999px';
+  root.style.boxShadow = '0 4px 14px rgba(0,0,0,0.25)';
+  root.style.cursor = 'pointer';
+
+  if (isDimmed) {
+    root.style.opacity = '0.22';
+    root.style.filter = 'grayscale(80%)';
+    root.style.pointerEvents = 'auto';
+    root.style.transition = 'opacity 0.3s';
+  } else {
+    root.style.transition = 'transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1)';
+  }
 
   if (isCluster) {
-    const badgeText = count > 99 ? '99+' : count;
-    const bgImage = thumbUrl
-      ? `background-image: url('${thumbUrl}'); background-size: cover; background-position: center;`
-      : `background: linear-gradient(135deg, #f56a41, #F0997B);`;
+    const badgeText = count > 99 ? '99+' : String(count);
+    root.className = 'custom-cluster-marker';
+    root.style.width = '48px';
+    root.style.height = '48px';
+    root.style.border = '3px solid #1D9E75';
+
+    if (!appendThumbnailImage(root, thumbUrl)) {
+      root.style.background = 'linear-gradient(135deg, #f56a41, #F0997B)';
+    }
+
+    const badge = document.createElement('div');
+    badge.textContent = badgeText;
+    badge.style.position = 'absolute';
+    badge.style.top = '-6px';
+    badge.style.right = '-6px';
+    badge.style.backgroundColor = '#f56a41';
+    badge.style.color = '#ffffff';
+    badge.style.fontSize = '11px';
+    badge.style.fontWeight = '800';
+    badge.style.minWidth = '20px';
+    badge.style.height = '20px';
+    badge.style.padding = '0 4px';
+    badge.style.borderRadius = '9999px';
+    badge.style.display = 'flex';
+    badge.style.alignItems = 'center';
+    badge.style.justifyContent = 'center';
+    badge.style.border = '2px solid #ffffff';
+    badge.style.boxShadow = '0 2px 6px rgba(0,0,0,0.25)';
+    root.appendChild(badge);
 
     return L.divIcon({
       className: 'pinpic-cluster-marker-wrapper',
-      html: `
-        <div class="custom-cluster-marker" style="
-          position: relative;
-          width: 48px;
-          height: 48px;
-          border-radius: 9999px;
-          border: 3px solid #1D9E75;
-          ${bgImage}
-          box-shadow: 0 4px 14px rgba(0,0,0,0.25);
-          cursor: pointer;
-          ${dimStyles}
-        ">
-          <div style="
-            position: absolute;
-            top: -6px;
-            right: -6px;
-            background-color: #f56a41;
-            color: #ffffff;
-            font-size: 11px;
-            font-weight: 800;
-            min-width: 20px;
-            height: 20px;
-            padding: 0 4px;
-            border-radius: 9999px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border: 2px solid #ffffff;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.25);
-          ">${badgeText}</div>
-        </div>
-      `,
+      html: root,
       iconSize: [48, 48],
       iconAnchor: [24, 24],
     });
@@ -66,37 +113,30 @@ function createClusterDivIcon(node, isSelected = false, isDimmed = false) {
 
   // Single Leaf Cluster Pin
   const borderColor = isSelected ? '#1D9E75' : '#f56a41';
-  const bgImage = thumbUrl
-    ? `background-image: url('${thumbUrl}'); background-size: cover; background-position: center;`
-    : `background-color: #f56a41;`;
+  root.className = 'custom-pin-marker';
+  root.style.width = '44px';
+  root.style.height = '44px';
+  root.style.border = `3px solid ${borderColor}`;
+
+  if (!appendThumbnailImage(root, thumbUrl)) {
+    root.style.backgroundColor = '#f56a41';
+  }
+
+  const pointer = document.createElement('div');
+  pointer.style.position = 'absolute';
+  pointer.style.bottom = '-8px';
+  pointer.style.left = '50%';
+  pointer.style.transform = 'translateX(-50%)';
+  pointer.style.width = '0';
+  pointer.style.height = '0';
+  pointer.style.borderLeft = '6px solid transparent';
+  pointer.style.borderRight = '6px solid transparent';
+  pointer.style.borderTop = `8px solid ${borderColor}`;
+  root.appendChild(pointer);
 
   return L.divIcon({
     className: 'pinpic-pin-marker-wrapper',
-    html: `
-      <div class="custom-pin-marker" style="
-        position: relative;
-        width: 44px;
-        height: 44px;
-        border-radius: 9999px;
-        border: 3px solid ${borderColor};
-        ${bgImage}
-        box-shadow: 0 4px 14px rgba(0,0,0,0.25);
-        cursor: pointer;
-        ${dimStyles}
-      ">
-        <div style="
-          position: absolute;
-          bottom: -8px;
-          left: 50%;
-          transform: translateX(-50%);
-          width: 0;
-          height: 0;
-          border-left: 6px solid transparent;
-          border-right: 6px solid transparent;
-          border-top: 8px solid ${borderColor};
-        "></div>
-      </div>
-    `,
+    html: root,
     iconSize: [44, 44],
     iconAnchor: [22, 48],
   });
@@ -128,67 +168,68 @@ export function createTripStopDivIcon(photo, index, isCurrentReplay = false, isS
   const thumbUrl = photo.displayThumbnailUrl || photo.thumbnailPhotoUrl || photo.displayPreviewUrl || photo.photoUrl;
   const badgeText = `#${index + 1}`;
   const borderColor = isCurrentReplay ? '#f56a41' : (isSelected ? '#1D9E75' : '#f56a41');
-  const bgImage = thumbUrl
-    ? `background-image: url('${thumbUrl}'); background-size: cover; background-position: center;`
-    : `background-color: #f56a41;`;
 
-  const pulseHtml = isCurrentReplay
-    ? `<div style="
-        position: absolute;
-        inset: -6px;
-        border-radius: 9999px;
-        border: 3px solid #f56a41;
-        animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
-      "></div>`
-    : '';
+  const root = document.createElement('div');
+  root.className = 'custom-trip-marker';
+  root.style.position = 'relative';
+  root.style.width = '48px';
+  root.style.height = '48px';
+  root.style.borderRadius = '9999px';
+  root.style.border = `3.5px solid ${borderColor}`;
+  root.style.boxShadow = '0 6px 18px rgba(0,0,0,0.35)';
+  root.style.cursor = 'pointer';
+  root.style.transition = 'transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1)';
+  root.style.transform = isCurrentReplay ? 'scale(1.2)' : 'scale(1)';
+
+  if (!appendThumbnailImage(root, thumbUrl)) {
+    root.style.backgroundColor = '#f56a41';
+  }
+
+  if (isCurrentReplay) {
+    const pulse = document.createElement('div');
+    pulse.style.position = 'absolute';
+    pulse.style.inset = '-6px';
+    pulse.style.borderRadius = '9999px';
+    pulse.style.border = '3px solid #f56a41';
+    pulse.style.animation = 'ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite';
+    root.appendChild(pulse);
+  }
+
+  const badge = document.createElement('div');
+  badge.textContent = badgeText;
+  badge.style.position = 'absolute';
+  badge.style.top = '-8px';
+  badge.style.left = '-8px';
+  badge.style.backgroundColor = '#1D9E75';
+  badge.style.color = '#ffffff';
+  badge.style.fontSize = '10px';
+  badge.style.fontWeight = '900';
+  badge.style.minWidth = '22px';
+  badge.style.height = '22px';
+  badge.style.padding = '0 4px';
+  badge.style.borderRadius = '9999px';
+  badge.style.display = 'flex';
+  badge.style.alignItems = 'center';
+  badge.style.justifyContent = 'center';
+  badge.style.border = '2px solid #ffffff';
+  badge.style.boxShadow = '0 2px 6px rgba(0,0,0,0.3)';
+  root.appendChild(badge);
+
+  const pointer = document.createElement('div');
+  pointer.style.position = 'absolute';
+  pointer.style.bottom = '-8px';
+  pointer.style.left = '50%';
+  pointer.style.transform = 'translateX(-50%)';
+  pointer.style.width = '0';
+  pointer.style.height = '0';
+  pointer.style.borderLeft = '6px solid transparent';
+  pointer.style.borderRight = '6px solid transparent';
+  pointer.style.borderTop = `8px solid ${borderColor}`;
+  root.appendChild(pointer);
 
   return L.divIcon({
     className: 'pinpic-trip-marker-wrapper',
-    html: `
-      <div class="custom-trip-marker" style="
-        position: relative;
-        width: 48px;
-        height: 48px;
-        border-radius: 9999px;
-        border: 3.5px solid ${borderColor};
-        ${bgImage}
-        box-shadow: 0 6px 18px rgba(0,0,0,0.35);
-        cursor: pointer;
-        transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-        transform: ${isCurrentReplay ? 'scale(1.2)' : 'scale(1)'};
-      ">
-        ${pulseHtml}
-        <div style="
-          position: absolute;
-          top: -8px;
-          left: -8px;
-          background-color: #1D9E75;
-          color: #ffffff;
-          font-size: 10px;
-          font-weight: 900;
-          min-width: 22px;
-          height: 22px;
-          padding: 0 4px;
-          border-radius: 9999px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border: 2px solid #ffffff;
-          box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-        ">${badgeText}</div>
-        <div style="
-          position: absolute;
-          bottom: -8px;
-          left: 50%;
-          transform: translateX(-50%);
-          width: 0;
-          height: 0;
-          border-left: 6px solid transparent;
-          border-right: 6px solid transparent;
-          border-top: 8px solid ${borderColor};
-        "></div>
-      </div>
-    `,
+    html: root,
     iconSize: [48, 48],
     iconAnchor: [24, 52],
   });
