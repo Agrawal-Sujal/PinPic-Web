@@ -11,7 +11,7 @@ import {
   ArrowLeft,
   Sparkles,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 import { useToast } from '../../context/ToastContext';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
@@ -89,9 +89,7 @@ export const EventStoryLayout = ({ collection, onReload }) => {
     }
   };
 
-  const eventDateStr = collection.startDate
-    ? format(new Date(collection.startDate), 'EEEE, MMMM d, yyyy')
-    : 'Event';
+  const eventDateStr = safeFormatDate(collection.startDate, 'EEEE, MMMM d, yyyy', 'Event');
 
   return (
     <div className="min-h-screen pb-28 bg-pinpic-bg-light dark:bg-pinpic-bg-dark text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark">
@@ -290,7 +288,7 @@ export const EventStoryLayout = ({ collection, onReload }) => {
                           {photoDate && (
                             <div className="flex items-center gap-1 truncate font-semibold text-white">
                               <Clock className="w-2.5 h-2.5 text-purple-400 flex-shrink-0" />
-                              <span>{format(photoDate, 'h:mm a')}</span>
+                              <span>{safeFormatDate(photoDate, 'h:mm a')}</span>
                             </div>
                           )}
                           {locationText && (

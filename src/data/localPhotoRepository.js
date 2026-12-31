@@ -413,6 +413,28 @@ export const localPhotoRepository = {
     let clusterLocalId;
     const insertedPhotoIds = [];
 
+    // Pre-generate compressed variants outside the IndexedDB transaction
+    const preparedPhotos = await Promise.all(
+      (photos || []).map(async (p) => {
+        const blob = p.file || p.fileBlob || null;
+        if (!blob) {
+          return { photo: p, blob: null, previewBlob: null, thumbnailBlob: null };
+        }
+        try {
+          const variants = await generateImageVariants(blob);
+          return {
+            photo: p,
+            blob,
+            previewBlob: variants.previewBlob || null,
+            thumbnailBlob: variants.thumbnailBlob || null,
+          };
+        } catch (err) {
+          console.warn('[localPhotoRepository] Variant generation skipped:', err);
+          return { photo: p, blob, previewBlob: null, thumbnailBlob: null };
+        }
+      })
+    );
+
     await db.transaction('rw', [db.photos, db.clusters], async () => {
       // 1. Create cluster
       const isPublic = visibility === 'PUBLIC';
@@ -422,16 +444,16 @@ export const localPhotoRepository = {
       clusterLocalId = await db.clusters.add({
         globalClusterId,
         location,
-        photoCount: photos.length,
+        photoCount: preparedPhotos.length,
         visibility,
-        publicPhotoCount: isPublic ? photos.length : 0,
-        privatePhotoCount: isPrivate ? photos.length : 0,
+        publicPhotoCount: isPublic ? preparedPhotos.length : 0,
+        privatePhotoCount: isPrivate ? preparedPhotos.length : 0,
         ...NEW_LOCAL_SYNC_FIELDS,
       });
 
-      // 2. Insert photos linked to cluster
-      for (let i = 0; i < photos.length; i++) {
-        const p = photos[i];
+      // 2. Insert photos linked to cluster (do not persist ephemeral blob: previewUrl)
+      for (let i = 0; i < preparedPhotos.length; i++) {
+        const { photo: p, blob, previewBlob, thumbnailBlob } = preparedPhotos[i];
         const photoLocalId = await db.photos.add({
           globalPhotoId: p.globalPhotoId || null,
           photoName: p.name || p.file?.name || `Photo ${i + 1}`,
@@ -442,9 +464,12 @@ export const localPhotoRepository = {
           editedAt: now,
           location,
           visibility,
-          fileBlob: p.file || p.fileBlob || null,
-          previewUrl: p.previewUrl || null,
+          fileBlob: blob,
+          previewBlob,
+          thumbnailBlob,
           photoUrl: p.photoUrl || null,
+          previewPhotoUrl: null,
+          thumbnailPhotoUrl: null,
           ...NEW_LOCAL_SYNC_FIELDS,
         });
 
@@ -520,10 +545,9 @@ export const localPhotoRepository = {
             : null;
 
         const photoName = file.name || `Photo ${index + 1}`;
-        const previewUrl = URL.createObjectURL(file);
         const variants = await generateImageVariants(file);
 
-        // 3. Database persistence marked pending for sync
+        // 3. Database persistence marked pending for sync (do not persist ephemeral blob: previewUrl)
         if (location) {
           // Photo has location: create 1-photo cluster and link photo (matching Android ImportPhotosUseCase)
           await db.transaction('rw', [db.photos, db.clusters], async () => {
@@ -553,7 +577,6 @@ export const localPhotoRepository = {
               fileBlob: file,
               previewBlob: variants.previewBlob,
               thumbnailBlob: variants.thumbnailBlob,
-              previewUrl,
               photoUrl: null,
               previewPhotoUrl: null,
               thumbnailPhotoUrl: null,
@@ -581,7 +604,6 @@ export const localPhotoRepository = {
               fileBlob: file,
               previewBlob: variants.previewBlob,
               thumbnailBlob: variants.thumbnailBlob,
-              previewUrl,
               photoUrl: null,
               previewPhotoUrl: null,
               thumbnailPhotoUrl: null,
@@ -589,7 +611,6 @@ export const localPhotoRepository = {
             });
 
             insertedPhotoIds.push(photoId);
-            pinnedCount += 1;
           });
         }
       } catch (err) {

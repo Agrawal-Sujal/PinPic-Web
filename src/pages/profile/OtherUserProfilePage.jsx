@@ -64,11 +64,19 @@ export const OtherUserProfilePage = () => {
       setFollowLoading(true);
       if (profile.isFollowing) {
         await userApi.unfollowUser(profile.id);
-        setProfile(prev => ({ ...prev, isFollowing: false, followerCount: prev.followerCount - 1 }));
+        setProfile(prev => ({
+          ...prev,
+          isFollowing: false,
+          followerCount: Math.max(0, (prev.followerCount || 0) - 1),
+        }));
         showToast(`Unfollowed @${profile.username}`, 'info');
       } else {
         await userApi.followUser(profile.id);
-        setProfile(prev => ({ ...prev, isFollowing: true, followerCount: prev.followerCount + 1 }));
+        setProfile(prev => ({
+          ...prev,
+          isFollowing: true,
+          followerCount: (prev.followerCount || 0) + 1,
+        }));
         showToast(`Following @${profile.username}`, 'success');
       }
     } catch (err) {

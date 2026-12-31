@@ -23,6 +23,7 @@ import FullScreenImageViewer from '../../components/common/FullScreenImageViewer
 import EditPhotoModal from '../../components/gallery/EditPhotoModal';
 import LogoHeader from '../../components/common/LogoHeader';
 import MapClusteringSystem, { createOverviewBoundsFit } from '../../domain/map/MapClusteringSystem';
+import { buildValidatedDate } from '../../utils/dateUtils';
 
 export const MapPage = () => {
   const { user } = useAuth();
@@ -404,7 +405,7 @@ export const MapPage = () => {
       return;
     }
 
-    // Parse dateText (DD/MM/YYYY) and timeText (hh:mm a) into LocalDateTime ISO format
+    // Parse dateText (DD/MM/YYYY) and timeText (hh:mm a) into UTC ISO format (matches Gallery/Edit)
     let isoDateStr = new Date().toISOString();
     try {
       let year, month, day;
@@ -433,14 +434,12 @@ export const MapPage = () => {
         minutes = m;
       }
 
-      const constructedDate = new Date(year, month, day, hours, minutes, 0);
-      const yyyy = constructedDate.getFullYear();
-      const mm = String(constructedDate.getMonth() + 1).padStart(2, '0');
-      const dd = String(constructedDate.getDate()).padStart(2, '0');
-      const hh = String(constructedDate.getHours()).padStart(2, '0');
-      const min = String(constructedDate.getMinutes()).padStart(2, '0');
-      const ss = String(constructedDate.getSeconds()).padStart(2, '0');
-      isoDateStr = `${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}`;
+      const constructedDate = buildValidatedDate(year, month, day, hours, minutes, 0);
+      if (!constructedDate) {
+        showToast('Please select a valid date and time', 'error');
+        return;
+      }
+      isoDateStr = constructedDate.toISOString();
     } catch (err) {
       console.warn('Error parsing date/time:', err);
     }

@@ -2,15 +2,16 @@ import { deviceApi } from '../api/deviceApi';
 import { getSyncMetadata, setSyncMetadata } from '../db/appDatabase';
 
 const DEVICE_ID_KEY = 'pinpic_device_id';
+const isFallbackDeviceId = (id) => typeof id === 'string' && id.startsWith('web-');
 
 export const deviceService = {
   getOrRegisterDeviceId: async (userId = null) => {
-    // 1. Check local storage / DB cache
+    // 1. Check local storage / DB cache (only short-circuit for a backend-registered ID)
     let cachedId = await getSyncMetadata('deviceId');
     if (!cachedId) {
       cachedId = localStorage.getItem(DEVICE_ID_KEY);
     }
-    if (cachedId) {
+    if (cachedId && !isFallbackDeviceId(cachedId)) {
       return cachedId;
     }
 
@@ -45,8 +46,9 @@ export const deviceService = {
       console.warn('Failed to register device with backend:', err);
     }
 
-    // Fallback: generate a client UUID if backend fails, so sync queue can still operate
-    let fallbackId = localStorage.getItem(DEVICE_ID_KEY);
+    // Fallback: reuse existing temporary UUID if backend fails, so sync queue can still operate
+    // and we retry backend registration on the next call.
+    let fallbackId = cachedId || localStorage.getItem(DEVICE_ID_KEY);
     if (!fallbackId) {
       fallbackId = `web-${crypto.randomUUID()}`;
       localStorage.setItem(DEVICE_ID_KEY, fallbackId);

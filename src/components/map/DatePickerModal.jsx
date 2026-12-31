@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, ChevronLeft, ChevronRight, Calendar as CalendarIcon } from 'lucide-react';
+import { buildValidatedDate } from '../../utils/dateUtils';
 
 /**
  * Clean Date Picker modal following PinPic-Web design system.
@@ -11,13 +12,13 @@ export const DatePickerModal = ({ isOpen, onClose, initialDate, onSelectDate }) 
     if (!initialDate) return new Date();
     if (initialDate instanceof Date) return initialDate;
 
-    // Check DD/MM/YYYY
-    const ddmmyyyy = initialDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    // Check DD/MM/YYYY without silent calendar rollover
+    const ddmmyyyy = typeof initialDate === 'string' && initialDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (ddmmyyyy) {
       const d = parseInt(ddmmyyyy[1], 10);
       const m = parseInt(ddmmyyyy[2], 10) - 1;
       const y = parseInt(ddmmyyyy[3], 10);
-      return new Date(y, m, d);
+      return buildValidatedDate(y, m, d) || new Date();
     }
 
     const parsed = new Date(initialDate);
@@ -26,6 +27,13 @@ export const DatePickerModal = ({ isOpen, onClose, initialDate, onSelectDate }) 
 
   const [currentMonth, setCurrentMonth] = useState(() => parseInitialDate());
   const [selectedDay, setSelectedDay] = useState(() => parseInitialDate());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const next = parseInitialDate();
+    setCurrentMonth(next);
+    setSelectedDay(next);
+  }, [isOpen, initialDate]);
 
   if (!isOpen) return null;
 

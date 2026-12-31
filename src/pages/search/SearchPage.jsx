@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, X, User, UserPlus, UserCheck, Loader2 } from 'lucide-react';
 import { userApi } from '../../api/userApi';
@@ -8,26 +8,36 @@ export const SearchPage = () => {
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(false);
+  const latestSearchIdRef = useRef(0);
   const { showToast } = useToast();
   const navigate = useNavigate();
 
-  // Debounced search
+  // Debounced search with stale-response guard
   useEffect(() => {
-    if (!query.trim()) {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      latestSearchIdRef.current += 1;
       setUsers([]);
       setLoading(false);
       return;
     }
 
+    const requestId = ++latestSearchIdRef.current;
     const timer = setTimeout(async () => {
       try {
         setLoading(true);
-        const results = await userApi.searchUsers(query.trim());
-        setUsers(results || []);
+        const results = await userApi.searchUsers(trimmed);
+        if (requestId === latestSearchIdRef.current) {
+          setUsers(results || []);
+        }
       } catch (err) {
-        console.error('Search error:', err);
+        if (requestId === latestSearchIdRef.current) {
+          console.error('Search error:', err);
+        }
       } finally {
-        setLoading(false);
+        if (requestId === latestSearchIdRef.current) {
+          setLoading(false);
+        }
       }
     }, 300);
 
@@ -40,13 +50,21 @@ export const SearchPage = () => {
       if (targetUser.isFollowing) {
         await userApi.unfollowUser(targetUser.id);
         setUsers(prev =>
-          prev.map(u => (u.id === targetUser.id ? { ...u, isFollowing: false, followerCount: u.followerCount - 1 } : u))
+          prev.map(u =>
+            u.id === targetUser.id
+              ? { ...u, isFollowing: false, followerCount: Math.max(0, (u.followerCount || 0) - 1) }
+              : u
+          )
         );
         showToast(`Unfollowed @${targetUser.username}`, 'info');
       } else {
         await userApi.followUser(targetUser.id);
         setUsers(prev =>
-          prev.map(u => (u.id === targetUser.id ? { ...u, isFollowing: true, followerCount: u.followerCount + 1 } : u))
+          prev.map(u =>
+            u.id === targetUser.id
+              ? { ...u, isFollowing: true, followerCount: (u.followerCount || 0) + 1 }
+              : u
+          )
         );
         showToast(`Following @${targetUser.username}`, 'success');
       }

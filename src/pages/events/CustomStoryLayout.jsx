@@ -11,7 +11,7 @@ import {
   ArrowUpDown,
   X,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 import { useToast } from '../../context/ToastContext';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
 import PhotoSelectionStep from '../../components/events/PhotoSelectionStep';
@@ -318,7 +318,7 @@ export const CustomStoryLayout = ({ collection, onReload }) => {
                     {photoDate && (
                       <div className="flex items-center gap-1 truncate text-white/80">
                         <Calendar className="w-2.5 h-2.5 flex-shrink-0" />
-                        <span>{format(photoDate, 'MMM d, yyyy')}</span>
+                        <span>{safeFormatDate(photoDate, 'MMM d, yyyy')}</span>
                       </div>
                     )}
                     {locationText && (

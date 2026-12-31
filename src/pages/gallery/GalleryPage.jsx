@@ -13,7 +13,7 @@ import {
   Loader2,
   Pencil,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
@@ -412,7 +412,7 @@ export const GalleryPage = () => {
                 {!isSelectionMode && photo.takenAt && (
                   <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/70 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
                     <p className="text-[10px] text-white font-medium truncate">
-                      {photo.name || format(new Date(photo.takenAt), 'MMM d, yyyy')}
+                      {photo.name || safeFormatDate(photo.takenAt, 'MMM d, yyyy', 'Photo')}
                     </p>
                   </div>
                 )}

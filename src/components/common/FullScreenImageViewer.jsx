@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Info, ChevronLeft, ChevronRight, Trash2, MapPin, Calendar, Lock, Globe, Pencil } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 
 export const FullScreenImageViewer = ({
   photos = [],
@@ -37,9 +37,16 @@ export const FullScreenImageViewer = ({
   if (!currentPhoto) return null;
 
   const imageUrl = currentPhoto.photoUrl || currentPhoto.url || currentPhoto.localUri;
-  const photoDate = currentPhoto.takenAt ? new Date(currentPhoto.takenAt) : null;
-  const locationText = currentPhoto.location?.locationName ||
-    (currentPhoto.location?.latitude ? `${currentPhoto.location.latitude.toFixed(4)}, ${currentPhoto.location.longitude.toFixed(4)}` : null);
+  const formattedDate = currentPhoto.takenAt
+    ? safeFormatDate(currentPhoto.takenAt, 'PPP p', null)
+    : null;
+  const hasCoords =
+    currentPhoto.location?.latitude != null && currentPhoto.location?.longitude != null;
+  const locationText =
+    currentPhoto.location?.locationName ||
+    (hasCoords
+      ? `${Number(currentPhoto.location.latitude).toFixed(4)}, ${Number(currentPhoto.location.longitude).toFixed(4)}`
+      : null);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md animate-in fade-in duration-200">
@@ -144,10 +151,10 @@ export const FullScreenImageViewer = ({
           </div>
 
           <div className="space-y-2 text-sm text-neutral-300">
-            {photoDate && (
+            {formattedDate && (
               <div className="flex items-center gap-2 flex-wrap">
                 <Calendar className="w-4 h-4 text-pinpic-coral flex-shrink-0" />
-                <span>{format(photoDate, 'PPP p')}</span>
+                <span>{formattedDate}</span>
                 {currentPhoto.isDateEdited && (
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
                     Edited by user

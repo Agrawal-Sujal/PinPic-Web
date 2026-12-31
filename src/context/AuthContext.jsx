@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { authApi } from '../api/authApi';
 import { userApi } from '../api/userApi';
 import { clearLocalDatabase } from '../db/appDatabase';
@@ -20,6 +20,7 @@ export const AuthProvider = ({ children }) => {
   });
   const [loading, setLoading] = useState(true);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(true);
+  const initializedTokenRef = useRef(null);
 
   const refreshProfile = useCallback(async () => {
     if (!token) return null;
@@ -45,6 +46,12 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const initAuth = async () => {
       if (token) {
+        if (initializedTokenRef.current === token) {
+          setLoading(false);
+          return;
+        }
+        initializedTokenRef.current = token;
+
         const profile = await refreshProfile();
         const currentUserId =
           profile?.id || profile?.userId || user?.userId || user?.id;
@@ -54,6 +61,8 @@ export const AuthProvider = ({ children }) => {
         } else {
           console.warn('Skipping sync startup until user profile resolves a valid userId.');
         }
+      } else {
+        initializedTokenRef.current = null;
       }
       setLoading(false);
     };
@@ -71,22 +80,9 @@ export const AuthProvider = ({ children }) => {
         pictureUrl: data.profileUrl,
       };
       localStorage.setItem('pinpic_user', JSON.stringify(initialUser));
-      setToken(data.jwt);
       setUser(initialUser);
-
-      // Register device & start sync engine
-      deviceService.getOrRegisterDeviceId(data.userId).catch(() => {});
-      syncScheduler.startPeriodicSync(data.userId);
-
-      // Fetch full profile immediately
-      try {
-        const profile = await userApi.getProfile();
-        const merged = { ...initialUser, ...profile };
-        setUser(merged);
-        localStorage.setItem('pinpic_user', JSON.stringify(merged));
-      } catch (e) {
-        console.warn('Initial profile fetch failed:', e);
-      }
+      // Triggers useEffect([token]) once to fetch full profile, register device, and start sync.
+      setToken(data.jwt);
     }
     return data;
   };

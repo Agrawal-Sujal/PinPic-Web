@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Check, Calendar, MapPin, CheckSquare, Square, ChevronLeft, ChevronRight, Image as ImageIcon } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
 import LoadingSpinner from '../common/LoadingSpinner';
 
@@ -112,7 +112,7 @@ export const PhotoSelectionStep = ({ selectedPhotoIds, onTogglePhoto, onSelectAl
                   {photoDate && (
                     <div className="flex items-center gap-1 truncate font-medium">
                       <Calendar className="w-2.5 h-2.5 flex-shrink-0 text-pinpic-coral-dark" />
-                      <span className="truncate">{format(photoDate, 'MMM d, yyyy')}</span>
+                      <span className="truncate">{safeFormatDate(photoDate, 'MMM d, yyyy')}</span>
                     </div>
                   )}
                   {locationText && (

@@ -1,6 +1,6 @@
 import React from 'react';
 import { X, MapPin, Calendar, Maximize2, Pencil } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 
 export const SelectedPhotoCard = ({ photo, onClose, onViewFull, onEdit }) => {
   if (!photo) return null;
@@ -58,7 +58,7 @@ export const SelectedPhotoCard = ({ photo, onClose, onViewFull, onEdit }) => {
             {photoDate && (
               <div className="flex items-center gap-1.5 text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark">
                 <Calendar className="w-3.5 h-3.5 text-pinpic-coral dark:text-pinpic-coral-dark flex-shrink-0" />
-                <span>{format(photoDate, 'MMM d, yyyy')}</span>
+                <span>{safeFormatDate(photoDate, 'MMM d, yyyy')}</span>
                 {photo.isDateEdited && (
                   <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 flex-shrink-0">
                     Edited

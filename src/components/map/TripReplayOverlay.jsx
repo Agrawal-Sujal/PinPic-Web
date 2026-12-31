@@ -10,7 +10,7 @@ import {
   Calendar,
   Sparkles,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 
 export const TripReplayOverlay = ({
   photos = [],
@@ -108,7 +108,7 @@ export const TripReplayOverlay = ({
           {photoDate && (
             <div className="flex items-center gap-1.5 text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark mt-0.5">
               <Clock className="w-3.5 h-3.5 text-pinpic-coral flex-shrink-0" />
-              <span>{format(photoDate, 'MMM d • h:mm a')}</span>
+              <span>{safeFormatDate(photoDate, 'MMM d • h:mm a')}</span>
             </div>
           )}
         </div>

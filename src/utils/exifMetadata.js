@@ -109,6 +109,20 @@ const parseExifDate = (rawDate) => {
   if (typeof rawDate === 'string') {
     const trimmed = rawDate.replace(/\0/g, '').trim();
     if (!trimmed || /^0{4}[:\-]0{2}[:\-]0{2}/.test(trimmed)) return null;
+    // Validate EXIF "YYYY:MM:DD HH:MM:SS" calendar bounds to prevent rollover (e.g. 2026:02:32)
+    const partsMatch = trimmed.match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[\sT]+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (partsMatch) {
+      const y = parseInt(partsMatch[1], 10);
+      const m = parseInt(partsMatch[2], 10) - 1;
+      const d = parseInt(partsMatch[3], 10);
+      const hh = partsMatch[4] ? parseInt(partsMatch[4], 10) : 0;
+      const mm = partsMatch[5] ? parseInt(partsMatch[5], 10) : 0;
+      const ss = partsMatch[6] ? parseInt(partsMatch[6], 10) : 0;
+      const check = new Date(y, m, d, hh, mm, ss);
+      if (check.getFullYear() !== y || check.getMonth() !== m || check.getDate() !== d) {
+        return null;
+      }
+    }
     // Normalize EXIF "YYYY:MM:DD HH:MM:SS" -> "YYYY-MM-DDTHH:MM:SS"
     const normalized = trimmed.replace(/^(\d{4}):(\d{2}):(\d{2})(?:\s+|T)?/, '$1-$2-$3T');
     const parsed = new Date(normalized);
