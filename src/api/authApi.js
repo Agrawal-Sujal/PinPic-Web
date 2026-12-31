@@ -14,8 +14,8 @@ export const authApi = {
   },
 
   googleSignIn: async (idToken) => {
-    // { idToken }
-    const response = await api.post('/auth/google', { idToken });
+    // { idTokenString }
+    const response = await api.post('/auth/google', { idTokenString: idToken });
     return response.data;
   },
 

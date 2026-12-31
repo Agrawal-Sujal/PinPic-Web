@@ -1,8 +1,8 @@
-import db, { getSyncMetadata, setSyncMetadata } from '../db/appDatabase';
+import db, { getSyncMetadata, setSyncMetadata, clearLocalDatabase } from '../db/appDatabase';
 import { syncApi } from '../api/syncApi';
 import { photoApi } from '../api/photoApi';
 import { deviceService } from '../services/deviceService';
-import { notifyRepositoryChanged, revokeBlobUrl } from '../data/localPhotoRepository';
+import { notifyRepositoryChanged, revokeBlobUrl, clearBlobUrlCache } from '../data/localPhotoRepository';
 
 let isSyncRunning = false;
 let isSyncCancelled = false;
@@ -253,7 +253,11 @@ export const syncEngine = {
         const previewBlob = photo.previewBlob || null;
         const thumbnailBlob = photo.thumbnailBlob || null;
 
-        if (!photoUrl && fileBlob) {
+        const needsOriginal = !photoUrl && Boolean(fileBlob);
+        const needsPreview = !previewPhotoUrl && Boolean(previewBlob);
+        const needsThumbnail = !thumbnailPhotoUrl && Boolean(thumbnailBlob);
+
+        if (needsOriginal || needsPreview || needsThumbnail) {
           try {
             console.log(`[SyncEngine] Initiating presigned S3 upload for photo ${localId} (${photo.photoName})...`);
             const initRes = await photoApi.initiateUpload(photo.photoName || 'photo.jpg');
@@ -261,31 +265,46 @@ export const syncEngine = {
               throw new Error('Invalid presigned upload response from server');
             }
 
-            const uploadTasks = [photoApi.uploadToS3(initRes.presignedUrl, fileBlob)];
-            if (initRes.previewPresignedUrl && previewBlob) {
-              uploadTasks.push(
+            // 1. Upload original first and persist photoUrl immediately so it is never re-uploaded/orphaned
+            if (needsOriginal) {
+              await photoApi.uploadToS3(initRes.presignedUrl, fileBlob);
+              photoUrl = initRes.photoUrl;
+              await db.photos.update(localId, { photoUrl });
+            }
+
+            // 2. Upload missing variants independently; failures retry only the missing variant next sync
+            const variantTasks = [];
+            const variantUpdates = {};
+            if (needsPreview && initRes.previewPresignedUrl) {
+              variantTasks.push(
                 photoApi.uploadToS3(initRes.previewPresignedUrl, previewBlob).then(() => {
                   previewPhotoUrl = initRes.previewUrl || null;
+                  variantUpdates.previewPhotoUrl = previewPhotoUrl;
                 })
               );
             }
-            if (initRes.thumbnailPresignedUrl && thumbnailBlob) {
-              uploadTasks.push(
+            if (needsThumbnail && initRes.thumbnailPresignedUrl) {
+              variantTasks.push(
                 photoApi.uploadToS3(initRes.thumbnailPresignedUrl, thumbnailBlob).then(() => {
                   thumbnailPhotoUrl = initRes.thumbnailUrl || null;
+                  variantUpdates.thumbnailPhotoUrl = thumbnailPhotoUrl;
                 })
               );
             }
-            await Promise.all(uploadTasks);
-            photoUrl = initRes.photoUrl;
 
-            // Update URLs WITHOUT bumping localVersion or changing syncStatus
-            await db.photos.update(localId, {
-              photoUrl,
-              previewPhotoUrl,
-              thumbnailPhotoUrl,
-            });
-            console.log(`[SyncEngine] S3 upload successful for photo ${localId}, photoUrl: ${photoUrl}`);
+            if (variantTasks.length > 0) {
+              const results = await Promise.allSettled(variantTasks);
+              results.forEach((result) => {
+                if (result.status === 'rejected') {
+                  console.warn(`[SyncEngine] Variant upload failed for photo ${localId}:`, result.reason);
+                }
+              });
+              if (Object.keys(variantUpdates).length > 0) {
+                await db.photos.update(localId, variantUpdates);
+              }
+            }
+
+            console.log(`[SyncEngine] S3 upload step completed for photo ${localId}, photoUrl: ${photoUrl}`);
           } catch (err) {
             console.error(`[SyncEngine] S3 upload failed for photo ${localId}:`, err);
             skippedPhotoIds.add(localId);
@@ -457,6 +476,7 @@ export const syncEngine = {
   pullCloudChanges: async (deviceId, userId) => {
     const pullBatchSize = 100;
     let anyChangesApplied = false;
+    let hasResetOnce = false;
 
     while (true) {
       if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) {
@@ -484,7 +504,13 @@ export const syncEngine = {
       if (pullResponse?.resetRequired) {
         console.warn('[SyncEngine] Reset required by server. Clearing local database cache...');
         await clearLocalDatabase();
-        break;
+        clearBlobUrlCache();
+        if (hasResetOnce) {
+          console.error('[SyncEngine] Server requested reset twice in one sync cycle. Aborting pull.');
+          break;
+        }
+        hasResetOnce = true;
+        continue;
       }
 
       const clusters = pullResponse?.clusters || [];
@@ -511,6 +537,8 @@ export const syncEngine = {
 
       // ATOMIC TRANSACTION: Commit all deltas & cursor in IndexedDB
       await db.transaction('rw', [db.photos, db.clusters, db.syncMetadata], async () => {
+        const pendingClusterThumbnails = new Map();
+
         // 1. Process Clusters
         for (const c of clusters) {
           const existing = await db.clusters.where('globalClusterId').equals(c.clusterId).first();
@@ -531,6 +559,11 @@ export const syncEngine = {
             }
           } else {
             // EXTERNAL CHANGE
+            const thumbPhoto =
+              c.thumbnailPhotoId != null
+                ? await db.photos.where('globalPhotoId').equals(c.thumbnailPhotoId).first()
+                : null;
+
             const clusterData = {
               globalClusterId: c.clusterId,
               location: c.location,
@@ -539,9 +572,11 @@ export const syncEngine = {
               publicPhotoCount: c.publicPhotoCount || 0,
               privatePhotoCount: c.privatePhotoCount || 0,
               revision: c.revision,
+              ...(thumbPhoto ? { thumbnailId: thumbPhoto.localPhotoId } : {}),
             };
 
             let localClusterId;
+            let shouldResolveThumb = false;
             if (existing) {
               if (existing.syncStatus === 'PENDING') {
                 await db.clusters.update(existing.localClusterId, { revision: c.revision });
@@ -550,14 +585,20 @@ export const syncEngine = {
                   ...clusterData,
                   syncStatus: 'SYNCED',
                 });
+                shouldResolveThumb = true;
               }
               localClusterId = existing.localClusterId;
             } else {
               localClusterId = await db.clusters.add({
                 ...clusterData,
+                thumbnailId: thumbPhoto ? thumbPhoto.localPhotoId : null,
                 localVersion: 0,
                 syncStatus: 'SYNCED',
               });
+              shouldResolveThumb = true;
+            }
+            if (shouldResolveThumb && c.thumbnailPhotoId != null && !thumbPhoto) {
+              pendingClusterThumbnails.set(localClusterId, c.thumbnailPhotoId);
             }
             anyChangesApplied = true;
 
@@ -661,6 +702,14 @@ export const syncEngine = {
               });
               anyChangesApplied = true;
             }
+          }
+        }
+
+        // 2b. Second pass: resolve cluster thumbnailId for photos pulled in the same batch
+        for (const [localClusterId, globalThumbId] of pendingClusterThumbnails.entries()) {
+          const thumbPhoto = await db.photos.where('globalPhotoId').equals(globalThumbId).first();
+          if (thumbPhoto) {
+            await db.clusters.update(localClusterId, { thumbnailId: thumbPhoto.localPhotoId });
           }
         }
 

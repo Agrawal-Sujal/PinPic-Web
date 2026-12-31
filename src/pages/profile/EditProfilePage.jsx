@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Camera, User, Phone, Globe, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -15,10 +15,19 @@ export const EditProfilePage = () => {
   const [mobileNumber, setMobileNumber] = useState(user?.mobileNumber || '');
   const [locale, setLocale] = useState(user?.locale || 'en_US');
   const [pictureUrl, setPictureUrl] = useState(user?.pictureUrl || '');
+  const [previewUrl, setPreviewUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploadingPic, setUploadingPic] = useState(false);
 
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   const handleProfilePicChange = async (e) => {
     const file = e.target.files?.[0];
@@ -26,18 +35,21 @@ export const EditProfilePage = () => {
 
     try {
       setUploadingPic(true);
-      // 1. Request presigned upload URL for profile picture
-      const { s3Key, presignedUrl } = await userApi.initiateProfilePhotoUpload(file.name);
+      // 1. Request presigned upload URL for profile picture (send extension only)
+      const rawExt = file.name.includes('.') ? file.name.split('.').pop().toLowerCase().trim() : '';
+      const extension = /^[a-z0-9]+$/.test(rawExt) ? rawExt : 'jpg';
+      const { s3Key, presignedUrl } = await userApi.initiateProfilePhotoUpload(extension);
 
       // 2. Upload file directly to S3
       await photoApi.uploadToS3(presignedUrl, file);
 
       // 3. Confirm upload
       const confirmRes = await userApi.confirmProfilePhotoUpload(s3Key);
-      if (confirmRes?.pictureUrl) {
-        setPictureUrl(confirmRes.pictureUrl);
+      if (confirmRes?.photoUrl) {
+        setPictureUrl(confirmRes.photoUrl);
+        setPreviewUrl('');
       } else {
-        setPictureUrl(URL.createObjectURL(file));
+        setPreviewUrl(URL.createObjectURL(file));
       }
 
       showToast('Profile photo updated!', 'success');
@@ -58,7 +70,7 @@ export const EditProfilePage = () => {
         name: name.trim(),
         mobileNumber: mobileNumber.trim(),
         locale: locale.trim() || 'en_US',
-        pictureUrl: pictureUrl || '',
+        pictureUrl: pictureUrl && !pictureUrl.startsWith('blob:') ? pictureUrl : '',
       });
 
       showToast('Profile updated successfully!', 'success');
@@ -66,7 +78,9 @@ export const EditProfilePage = () => {
       navigate('/profile');
     } catch (err) {
       console.error('Update profile error:', err);
-      showToast(err.response?.data?.message || 'Failed to update profile', 'error');
+      const data = err.response?.data;
+      const errMsg = data?.error || data?.message || (typeof data === 'string' ? data : null) || 'Failed to update profile';
+      showToast(errMsg, 'error');
     } finally {
       setSaving(false);
     }
@@ -91,8 +105,8 @@ export const EditProfilePage = () => {
         <div className="flex flex-col items-center">
           <div className="relative group">
             <div className="w-24 h-24 rounded-full overflow-hidden bg-pinpic-coral/10 border-2 border-pinpic-coral shadow-md">
-              {pictureUrl ? (
-                <img src={pictureUrl} alt="Avatar" className="w-full h-full object-cover" />
+              {(previewUrl || pictureUrl) ? (
+                <img src={previewUrl || pictureUrl} alt="Avatar" className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-pinpic-coral font-bold text-3xl">
                   {name?.charAt(0) || user?.username?.charAt(0) || 'U'}

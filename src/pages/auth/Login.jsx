@@ -32,8 +32,9 @@ export const Login = () => {
         navigate('/map');
       }
     } catch (err) {
-      const errMsg = err.response?.data?.message || err.response?.data || 'Invalid email or password';
-      showToast(typeof errMsg === 'string' ? errMsg : 'Login failed', 'error');
+      const data = err.response?.data;
+      const errMsg = data?.error || data?.message || (typeof data === 'string' ? data : null) || 'Invalid email or password';
+      showToast(errMsg, 'error');
     } finally {
       setSubmitting(false);
     }

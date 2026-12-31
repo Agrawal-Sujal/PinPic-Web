@@ -35,8 +35,9 @@ export const UsernameSetup = () => {
       showToast('Username set successfully!', 'success');
       navigate('/map');
     } catch (err) {
-      const errMsg = err.response?.data?.message || err.response?.data || 'Failed to set username';
-      showToast(typeof errMsg === 'string' ? errMsg : 'Username might be taken', 'error');
+      const data = err.response?.data;
+      const errMsg = data?.error || data?.message || (typeof data === 'string' ? data : null) || 'Failed to set username';
+      showToast(errMsg, 'error');
     } finally {
       setSubmitting(false);
     }
