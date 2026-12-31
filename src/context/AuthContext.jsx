@@ -52,7 +52,7 @@ export const AuthProvider = ({ children }) => {
           deviceService.getOrRegisterDeviceId(currentUserId).catch(() => {});
           syncScheduler.startPeriodicSync(currentUserId);
         } else {
-          syncScheduler.startPeriodicSync();
+          console.warn('Skipping sync startup until user profile resolves a valid userId.');
         }
       }
       setLoading(false);

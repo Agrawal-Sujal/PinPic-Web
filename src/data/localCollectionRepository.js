@@ -1,5 +1,9 @@
 import db from '../db/appDatabase';
-import { resolvePhotoUrl, localPhotoRepository } from './localPhotoRepository';
+import {
+  resolvePhotoUrl,
+  resolvePhotosByIds,
+  localPhotoRepository,
+} from './localPhotoRepository';
 import { format } from 'date-fns';
 
 const eventTarget = new EventTarget();
@@ -184,54 +188,32 @@ export const localCollectionRepository = {
   getPhotosForIds: async (photoIds = []) => {
     if (!photoIds || photoIds.length === 0) return [];
 
-    const numIds = photoIds.map(Number).filter((n) => !isNaN(n));
-    const strIds = photoIds.map(String);
-
-    const [byLocal, byGlobal] = await Promise.all([
-      numIds.length > 0 ? db.photos.where('localPhotoId').anyOf(numIds).toArray() : [],
-      strIds.length > 0 ? db.photos.where('globalPhotoId').anyOf(strIds).toArray() : [],
-    ]);
-
-    const combined = [...byLocal, ...byGlobal];
-    const map = new Map();
-
-    for (const p of combined) {
-      if (p && !p.isDeleted) {
-        const key = String(p.localPhotoId || p.globalPhotoId);
-        if (!map.has(key)) {
-          const resolvedUrl = resolvePhotoUrl(p);
-          map.set(key, {
-            ...p,
-            name: p.photoName || p.name || 'Photo',
-            photoId: p.globalPhotoId || String(p.localPhotoId),
-            clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
-            photoUrl: resolvedUrl,
-          });
-        }
-      }
-    }
-
-    return Array.from(map.values());
+    const records = await resolvePhotosByIds(photoIds);
+    return records.map((p) => ({
+      ...p,
+      name: p.photoName || p.name || 'Photo',
+      photoId: p.globalPhotoId != null ? p.globalPhotoId : `local:${p.localPhotoId}`,
+      clusterId:
+        p.globalClusterId != null
+          ? p.globalClusterId
+          : p.clusterId != null
+            ? `local:${p.clusterId}`
+            : null,
+      photoUrl: resolvePhotoUrl(p),
+    }));
   },
 
   getPhotoByIdHelper: async (photoId) => {
-    if (!photoId) return null;
-    const numId = Number(photoId);
-    let p = null;
-    if (!isNaN(numId)) {
-      p = await db.photos.get(numId);
-    }
-    if (!p) {
-      p = await db.photos.where('globalPhotoId').equals(String(photoId)).first();
-    }
-    if (!p || p.isDeleted) return null;
+    if (photoId == null || photoId === '') return null;
+    const matches = await resolvePhotosByIds([photoId]);
+    const p = matches[0] || null;
+    if (!p) return null;
 
-    const resolvedUrl = resolvePhotoUrl(p);
     return {
       ...p,
       name: p.photoName || p.name || 'Photo',
-      photoId: p.globalPhotoId || String(p.localPhotoId),
-      photoUrl: resolvedUrl,
+      photoId: p.globalPhotoId != null ? p.globalPhotoId : `local:${p.localPhotoId}`,
+      photoUrl: resolvePhotoUrl(p),
     };
   },
 
@@ -491,14 +473,26 @@ export const localCollectionRepository = {
     if (!collection) return;
 
     const strId = String(photoId);
-    const newPhotoIds = (collection.photoIds || []).filter((id) => String(id) !== strId);
+    const matchingRecords = await resolvePhotosByIds([photoId], { includeDeleted: true });
+    const removeKeys = new Set([strId]);
+    for (const p of matchingRecords) {
+      removeKeys.add(`local:${p.localPhotoId}`);
+      if (p.globalPhotoId != null) {
+        removeKeys.add(String(p.globalPhotoId));
+        removeKeys.add(`global:${p.globalPhotoId}`);
+      } else {
+        removeKeys.add(String(p.localPhotoId));
+      }
+    }
+
+    const newPhotoIds = (collection.photoIds || []).filter((id) => !removeKeys.has(String(id)));
 
     const updates = {
       photoIds: newPhotoIds,
       updatedAt: new Date().toISOString(),
     };
 
-    if (String(collection.coverPhotoId) === strId) {
+    if (collection.coverPhotoId != null && removeKeys.has(String(collection.coverPhotoId))) {
       updates.coverPhotoId = newPhotoIds.length > 0 ? newPhotoIds[0] : null;
     }
 

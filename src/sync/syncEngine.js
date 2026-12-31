@@ -6,6 +6,25 @@ import { notifyRepositoryChanged, revokeBlobUrl, clearBlobUrlCache } from '../da
 
 let isSyncRunning = false;
 let isSyncCancelled = false;
+let syncGeneration = 0;
+
+const resolveStoredUserId = (userId = null) => {
+  if (userId != null && userId !== '' && userId !== 'unknown') return userId;
+  try {
+    const saved = localStorage.getItem('pinpic_user');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      const id = parsed?.userId || parsed?.id || null;
+      if (id != null && id !== '' && id !== 'unknown') return id;
+    }
+  } catch (_) {}
+  return null;
+};
+
+const isStaleRun = (runGeneration) =>
+  isSyncCancelled ||
+  (runGeneration != null && runGeneration !== syncGeneration) ||
+  !localStorage.getItem('pinpic_jwt_token');
 
 /**
  * Helper to download an image binary Blob from a URL (e.g. presigned S3 URL)
@@ -32,8 +51,8 @@ export const syncEngine = {
    */
   cancelSync: () => {
     console.log('[SyncEngine] Cancelling in-progress sync...');
+    syncGeneration += 1;
     isSyncCancelled = true;
-    isSyncRunning = false;
   },
 
   /**
@@ -56,35 +75,39 @@ export const syncEngine = {
       return false;
     }
 
+    const effectiveUserId = resolveStoredUserId(userId);
+    const runGeneration = ++syncGeneration;
     isSyncRunning = true;
     isSyncCancelled = false;
     try {
       console.log('[SyncEngine] Starting synchronization cycle...');
-      const deviceId = await deviceService.getOrRegisterDeviceId(userId);
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
+      const deviceId = await deviceService.getOrRegisterDeviceId(effectiveUserId);
+      if (isStaleRun(runGeneration)) return false;
 
       // Phase 1: Push phase
-      await syncEngine.pushLocalChanges(deviceId);
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
+      await syncEngine.pushLocalChanges(deviceId, runGeneration);
+      if (isStaleRun(runGeneration)) return false;
 
       // Phase 2: Pull phase
-      await syncEngine.pullCloudChanges(deviceId, userId);
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return false;
+      await syncEngine.pullCloudChanges(deviceId, effectiveUserId, runGeneration);
+      if (isStaleRun(runGeneration)) return false;
 
       // Phase 4: Download and cache image binary Blobs into IndexedDB for any cloud photos
-      await syncEngine.cachePendingPhotosBlobs();
+      await syncEngine.cachePendingPhotosBlobs(null, runGeneration);
 
       console.log('[SyncEngine] Synchronization cycle completed successfully.');
       return true;
     } catch (err) {
-      if (isSyncCancelled) {
+      if (isStaleRun(runGeneration)) {
         console.log('[SyncEngine] Sync was cancelled.');
         return false;
       }
       console.error('[SyncEngine] Error during synchronization:', err);
       return false;
     } finally {
-      isSyncRunning = false;
+      if (runGeneration === syncGeneration) {
+        isSyncRunning = false;
+      }
     }
   },
 
@@ -97,17 +120,16 @@ export const syncEngine = {
    * Each batch sends at most 50 entries and snapshots localVersion so concurrent
    * local edits stay PENDING instead of being marked SYNCED or deleted.
    */
-  pushLocalChanges: async (deviceId) => {
+  pushLocalChanges: async (deviceId, runGeneration = syncGeneration) => {
     const BATCH_SIZE = 50;
-    const isCancelledOrLoggedOut = () =>
-      isSyncCancelled || !localStorage.getItem('pinpic_jwt_token');
+    const isCancelledOrLoggedOut = () => isStaleRun(runGeneration);
 
     const reconcileBatch = async (
       table,
       snapshot,
       { isDelete = false, isPhoto = false, idMappings = [] } = {}
     ) => {
-      if (snapshot.size === 0) return;
+      if (snapshot.size === 0 || isCancelledOrLoggedOut()) return;
 
       const globalIdByLocalId = new Map();
       for (const mapping of idMappings || []) {
@@ -473,13 +495,35 @@ export const syncEngine = {
   /**
    * Phase 2: Pull cloud deltas via /api/sync/deltas with Echo Suppression (Strategy 2)
    */
-  pullCloudChanges: async (deviceId, userId) => {
+  pullCloudChanges: async (deviceId, userId, runGeneration = syncGeneration) => {
+    const effectiveUserId = resolveStoredUserId(userId);
+    if (!effectiveUserId) {
+      console.warn('[SyncEngine] Deferring pull until authenticated userId is resolved.');
+      return;
+    }
+
+    // Backfill any previously pulled rows saved under 'unknown'
+    try {
+      if (!isStaleRun(runGeneration)) {
+        const backfilled = await db.photos
+          .where('userId')
+          .equals('unknown')
+          .modify({ userId: effectiveUserId });
+        if (backfilled > 0) {
+          console.log(`[SyncEngine] Backfilled ${backfilled} photo(s) from 'unknown' to userId ${effectiveUserId}.`);
+          notifyRepositoryChanged();
+        }
+      }
+    } catch (err) {
+      console.warn('[SyncEngine] Failed to backfill unknown userId rows:', err);
+    }
+
     const pullBatchSize = 100;
     let anyChangesApplied = false;
     let hasResetOnce = false;
 
     while (true) {
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) {
+      if (isStaleRun(runGeneration)) {
         console.log('[SyncEngine] Pull cancelled due to logout/unauthorized.');
         break;
       }
@@ -499,7 +543,7 @@ export const syncEngine = {
         break;
       }
 
-      if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) break;
+      if (isStaleRun(runGeneration)) break;
 
       if (pullResponse?.resetRequired) {
         console.warn('[SyncEngine] Reset required by server. Clearing local database cache...');
@@ -534,6 +578,12 @@ export const syncEngine = {
           if (blob) downloadedBlobs.set(p.photoId, blob);
         })
       );
+
+      // Re-check cancellation right before committing to IndexedDB
+      if (isStaleRun(runGeneration)) {
+        console.log('[SyncEngine] Pull cancelled before DB commit; discarding downloaded deltas.');
+        break;
+      }
 
       // ATOMIC TRANSACTION: Commit all deltas & cursor in IndexedDB
       await db.transaction('rw', [db.photos, db.clusters, db.syncMetadata], async () => {
@@ -680,7 +730,7 @@ export const syncEngine = {
                 globalPhotoId: p.photoId,
                 clusterId: clusterLocalId,
                 globalClusterId: p.clusterId || null,
-                userId: userId || 'unknown',
+                userId: effectiveUserId,
                 photoName: p.name || 'Photo',
                 photoUrl: p.photoUrl || null,
                 previewPhotoUrl: p.previewUrl || null,
@@ -734,8 +784,8 @@ export const syncEngine = {
    * Downloads blobs from permanent public photoUrl or in-memory URLs.
    * Ephemeral download URLs are NEVER permanently stored in IndexedDB.
    */
-  cachePendingPhotosBlobs: async (inMemoryUrlMap = null) => {
-    if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) return;
+  cachePendingPhotosBlobs: async (inMemoryUrlMap = null, runGeneration = syncGeneration) => {
+    if (isStaleRun(runGeneration)) return;
     try {
       // Find active photos missing any of their local binary blobs (Original, Preview, Thumbnail)
       const unCachedPhotos = await db.photos
@@ -758,7 +808,7 @@ export const syncEngine = {
       let cachedCount = 0;
 
       for (let i = 0; i < unCachedPhotos.length; i += CONCURRENCY_LIMIT) {
-        if (isSyncCancelled || !localStorage.getItem('pinpic_jwt_token')) break;
+        if (isStaleRun(runGeneration)) break;
         const chunk = unCachedPhotos.slice(i, i + CONCURRENCY_LIMIT);
         await Promise.all(
           chunk.map(async (photo) => {
@@ -799,6 +849,8 @@ export const syncEngine = {
             if (tasks.length === 0) return;
             await Promise.all(tasks);
 
+            if (isStaleRun(runGeneration)) return;
+
             if (Object.keys(updates).length > 0) {
               await db.photos.update(photo.localPhotoId, updates);
               cachedCount++;
@@ -807,7 +859,7 @@ export const syncEngine = {
         );
       }
 
-      if (cachedCount > 0) {
+      if (cachedCount > 0 && !isStaleRun(runGeneration)) {
         console.log(`[SyncEngine] Successfully cached ${cachedCount} image blob(s) into IndexedDB.`);
         notifyRepositoryChanged();
       }

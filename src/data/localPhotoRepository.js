@@ -116,11 +116,134 @@ export const resolveThumbnailUrl = (photo) => {
   return resolvePreviewUrl(photo);
 };
 
+const LOCAL_ID_PREFIX = 'local:';
+const GLOBAL_ID_PREFIX = 'global:';
+
+export const formatCanonicalPhotoId = (p) => {
+  if (!p) return null;
+  if (p.globalPhotoId != null) return `${GLOBAL_ID_PREFIX}${p.globalPhotoId}`;
+  if (p.localPhotoId != null) return `${LOCAL_ID_PREFIX}${p.localPhotoId}`;
+  return null;
+};
+
+export const formatCanonicalClusterId = (c) => {
+  if (!c) return null;
+  if (c.globalClusterId != null) return `${GLOBAL_ID_PREFIX}${c.globalClusterId}`;
+  if (c.localClusterId != null) return `${LOCAL_ID_PREFIX}${c.localClusterId}`;
+  return null;
+};
+
+const parseNamespacedId = (id) => {
+  if (id == null || id === '') return null;
+  const raw = String(id).trim();
+  if (!raw) return null;
+  if (raw.startsWith(LOCAL_ID_PREFIX)) {
+    const num = Number(raw.slice(LOCAL_ID_PREFIX.length));
+    return Number.isFinite(num) ? { kind: 'local', value: num } : null;
+  }
+  if (raw.startsWith(GLOBAL_ID_PREFIX)) {
+    const strVal = raw.slice(GLOBAL_ID_PREFIX.length);
+    if (!strVal) return null;
+    const isInt = /^\d+$/.test(strVal);
+    return { kind: 'global', strValue: strVal, numValue: isInt ? Number(strVal) : null };
+  }
+  const isInt = /^\d+$/.test(raw);
+  return { kind: 'legacy', strValue: raw, numValue: isInt ? Number(raw) : null };
+};
+
+/**
+ * Unambiguously resolves photo records from IndexedDB for a list of IDs.
+ * Supports namespaced IDs ("local:12", "global:42") and legacy unprefixed IDs.
+ * For legacy unprefixed IDs, checks globalPhotoId (both number and string forms) first
+ * and only falls back to localPhotoId if no globalPhotoId matched that ID.
+ */
+export const resolvePhotosByIds = async (photoIds = [], { includeDeleted = false } = {}) => {
+  const list = Array.from(photoIds || []).filter((id) => id != null && id !== '');
+  if (list.length === 0) return [];
+
+  const parsedList = list.map(parseNamespacedId).filter(Boolean);
+  if (parsedList.length === 0) return [];
+
+  const localQueryIds = new Set();
+  const globalQueryKeys = new Set();
+  const legacyItems = [];
+
+  for (const item of parsedList) {
+    if (item.kind === 'local') {
+      localQueryIds.add(item.value);
+    } else if (item.kind === 'global') {
+      globalQueryKeys.add(item.strValue);
+      if (item.numValue != null) globalQueryKeys.add(item.numValue);
+    } else {
+      legacyItems.push(item);
+      globalQueryKeys.add(item.strValue);
+      if (item.numValue != null) {
+        globalQueryKeys.add(item.numValue);
+        localQueryIds.add(item.numValue);
+      }
+    }
+  }
+
+  const [byGlobal, byLocal] = await Promise.all([
+    globalQueryKeys.size > 0
+      ? db.photos.where('globalPhotoId').anyOf(Array.from(globalQueryKeys)).toArray()
+      : [],
+    localQueryIds.size > 0
+      ? db.photos.where('localPhotoId').anyOf(Array.from(localQueryIds)).toArray()
+      : [],
+  ]);
+
+  const byGlobalStr = new Map();
+  for (const p of byGlobal) {
+    if (p && p.globalPhotoId != null) {
+      byGlobalStr.set(String(p.globalPhotoId), p);
+    }
+  }
+  const byLocalNum = new Map();
+  for (const p of byLocal) {
+    if (p && p.localPhotoId != null) {
+      byLocalNum.set(Number(p.localPhotoId), p);
+    }
+  }
+
+  const matched = new Map();
+  const addMatch = (photo) => {
+    if (!photo) return;
+    if (!includeDeleted && photo.isDeleted) return;
+    if (!matched.has(photo.localPhotoId)) {
+      matched.set(photo.localPhotoId, photo);
+    }
+  };
+
+  for (const item of parsedList) {
+    if (item.kind === 'local') {
+      addMatch(byLocalNum.get(item.value));
+    } else if (item.kind === 'global') {
+      addMatch(byGlobalStr.get(item.strValue));
+    } else {
+      // Legacy unprefixed ID: match globalPhotoId first (matches formatPhotoRecord)
+      const globalMatch = byGlobalStr.get(item.strValue);
+      if (globalMatch) {
+        addMatch(globalMatch);
+      } else if (item.numValue != null) {
+        addMatch(byLocalNum.get(item.numValue));
+      }
+    }
+  }
+
+  return Array.from(matched.values());
+};
+
 const formatPhotoRecord = (p) => ({
   ...p,
   name: p.photoName || p.name || 'Photo',
-  photoId: p.globalPhotoId || String(p.localPhotoId),
-  clusterId: p.globalClusterId || (p.clusterId ? String(p.clusterId) : null),
+  photoId: p.globalPhotoId != null ? p.globalPhotoId : `${LOCAL_ID_PREFIX}${p.localPhotoId}`,
+  clusterId:
+    p.globalClusterId != null
+      ? p.globalClusterId
+      : p.clusterId != null
+        ? `${LOCAL_ID_PREFIX}${p.clusterId}`
+        : null,
   photoUrl: resolvePhotoUrl(p),
   displayPreviewUrl: resolvePreviewUrl(p),
   displayThumbnailUrl: resolveThumbnailUrl(p),
@@ -162,13 +285,21 @@ export const localPhotoRepository = {
    * Retrieve all photos belonging to a specific cluster
    */
   getPhotosOfCluster: async (clusterId) => {
+    const parsed = parseNamespacedId(clusterId);
+    if (!parsed) return [];
+
     let photos = [];
-    const numId = Number(clusterId);
-    if (!isNaN(numId)) {
-      photos = await db.photos.where('clusterId').equals(numId).toArray();
-    }
-    if (photos.length === 0 && clusterId) {
-      photos = await db.photos.where('globalClusterId').equals(String(clusterId)).toArray();
+    if (parsed.kind === 'local') {
+      photos = await db.photos.where('clusterId').equals(parsed.value).toArray();
+    } else if (parsed.kind === 'global') {
+      const keys = parsed.numValue != null ? [parsed.numValue, parsed.strValue] : [parsed.strValue];
+      photos = await db.photos.where('globalClusterId').anyOf(keys).toArray();
+    } else {
+      const keys = parsed.numValue != null ? [parsed.numValue, parsed.strValue] : [parsed.strValue];
+      photos = await db.photos.where('globalClusterId').anyOf(keys).toArray();
+      if (photos.length === 0 && parsed.numValue != null) {
+        photos = await db.photos.where('clusterId').equals(parsed.numValue).toArray();
+      }
     }
     const active = photos.filter((p) => !p.isDeleted);
     return active.map(formatPhotoRecord);
@@ -205,11 +336,11 @@ export const localPhotoRepository = {
 
         return {
           ...c,
-          clusterId: c.globalClusterId || String(c.localClusterId),
+          clusterId: c.globalClusterId != null ? c.globalClusterId : `${LOCAL_ID_PREFIX}${c.localClusterId}`,
           thumbnail: thumbPhoto
             ? {
                 ...thumbPhoto,
-                photoId: thumbPhoto.globalPhotoId || String(thumbPhoto.localPhotoId),
+                photoId: thumbPhoto.globalPhotoId != null ? thumbPhoto.globalPhotoId : `${LOCAL_ID_PREFIX}${thumbPhoto.localPhotoId}`,
                 photoUrl: thumbUrl,
                 displayThumbnailUrl: thumbUrl,
               }
@@ -486,13 +617,7 @@ export const localPhotoRepository = {
     const now = new Date().toISOString();
 
     await db.transaction('rw', [db.photos, db.clusters], async () => {
-      // Find all matching local photos
-      const numIds = photoIds.map(Number).filter((n) => !isNaN(n));
-      const photos = await db.photos.where('localPhotoId').anyOf(numIds).toArray();
-      const stringIdPhotos = await db.photos.where('globalPhotoId').anyOf(photoIds).toArray();
-      const allPhotos = [...photos, ...stringIdPhotos].filter(
-        (v, i, a) => a.findIndex((t) => t.localPhotoId === v.localPhotoId) === i
-      );
+      const allPhotos = await resolvePhotosByIds(photoIds);
 
       const affectedClusterIds = new Set();
 
@@ -610,22 +735,10 @@ export const localPhotoRepository = {
     let updatedPhoto = null;
 
     await db.transaction('rw', [db.photos, db.clusters], async () => {
-      let existing = null;
-      if (photoId != null) {
-        const numId = Number(photoId);
-        if (!Number.isNaN(numId)) {
-          existing = await db.photos.get(numId);
-        }
-        if (!existing) {
-          existing = await db.photos.where('globalPhotoId').equals(photoId).first();
-        }
-        if (!existing) {
-          existing = await db.photos.where('globalPhotoId').equals(String(photoId)).first();
-        }
-        if (!existing && !Number.isNaN(numId)) {
-          existing = await db.photos.where('globalPhotoId').equals(numId).first();
-        }
-      }
+      const matches = await resolvePhotosByIds(photoId != null ? [photoId] : [], {
+        includeDeleted: true,
+      });
+      const existing = matches[0] || null;
       if (!existing || existing.isDeleted) {
         throw new Error('Photo not found');
       }
@@ -757,11 +870,19 @@ export const localPhotoRepository = {
       ? {
           ...updatedPhoto,
           name: updatedPhoto.photoName || updatedPhoto.name || 'Photo',
-          photoId: updatedPhoto.globalPhotoId || String(updatedPhoto.localPhotoId),
+          photoId:
+            updatedPhoto.globalPhotoId != null
+              ? updatedPhoto.globalPhotoId
+              : `${LOCAL_ID_PREFIX}${updatedPhoto.localPhotoId}`,
           clusterId:
-            updatedPhoto.globalClusterId ||
-            (updatedPhoto.clusterId ? String(updatedPhoto.clusterId) : null),
+            updatedPhoto.globalClusterId != null
+              ? updatedPhoto.globalClusterId
+              : updatedPhoto.clusterId != null
+                ? `${LOCAL_ID_PREFIX}${updatedPhoto.clusterId}`
+                : null,
           photoUrl: resolvePhotoUrl(updatedPhoto),
+          displayPreviewUrl: resolvePreviewUrl(updatedPhoto),
+          displayThumbnailUrl: resolveThumbnailUrl(updatedPhoto),
         }
       : null;
   },
@@ -775,12 +896,7 @@ export const localPhotoRepository = {
     if (!photoIds || photoIds.length === 0) return true;
 
     await db.transaction('rw', [db.photos, db.clusters], async () => {
-      const numIds = photoIds.map(Number).filter((n) => !isNaN(n));
-      const photos = await db.photos.where('localPhotoId').anyOf(numIds).toArray();
-      const stringIdPhotos = await db.photos.where('globalPhotoId').anyOf(photoIds).toArray();
-      const allPhotos = [...photos, ...stringIdPhotos].filter(
-        (v, i, a) => a.findIndex((t) => t.localPhotoId === v.localPhotoId) === i
-      );
+      const allPhotos = await resolvePhotosByIds(photoIds);
 
       const affectedClusterIds = new Set();
 

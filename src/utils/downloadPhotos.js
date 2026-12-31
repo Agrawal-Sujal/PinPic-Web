@@ -1,7 +1,7 @@
 import { zip } from 'fflate';
 import db from '../db/appDatabase';
 import { downloadImageBlob } from '../sync/syncEngine';
-import { notifyRepositoryChanged } from '../data/localPhotoRepository';
+import { notifyRepositoryChanged, resolvePhotosByIds } from '../data/localPhotoRepository';
 
 const MIME_TO_EXT = {
   'image/jpeg': 'jpg',
@@ -136,16 +136,7 @@ const formatZipFilename = () => {
 };
 
 const resolveSelectedRecords = async (selectedIds) => {
-  const idSet = new Set(Array.from(selectedIds || []).map((id) => String(id)));
-  if (idSet.size === 0) return [];
-
-  const allPhotos = await db.photos.toArray();
-  return allPhotos.filter((p) => {
-    if (p.isDeleted) return false;
-    const matchesGlobal = p.globalPhotoId != null && idSet.has(String(p.globalPhotoId));
-    const matchesLocal = p.localPhotoId != null && idSet.has(String(p.localPhotoId));
-    return matchesGlobal || matchesLocal;
-  });
+  return resolvePhotosByIds(selectedIds, { includeDeleted: false });
 };
 
 /**

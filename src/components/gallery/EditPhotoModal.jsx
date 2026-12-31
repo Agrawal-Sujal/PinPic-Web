@@ -409,7 +409,8 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
 
     try {
       setSaving(true);
-      const targetId = photo.localPhotoId ?? photo.photoId ?? photo.id;
+      const targetId =
+        photo.localPhotoId != null ? `local:${photo.localPhotoId}` : (photo.photoId ?? photo.id);
       const updated = await localPhotoRepository.updatePhotoDetails(targetId, {
         name: name.trim() || photo.photoName || photo.name || 'Photo',
         visibility,
