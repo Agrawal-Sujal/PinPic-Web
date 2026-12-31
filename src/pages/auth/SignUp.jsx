@@ -42,8 +42,9 @@ export const SignUp = () => {
       showToast('Account created successfully!', 'success');
       navigate('/setup-username');
     } catch (err) {
-      const errMsg = err.response?.data?.message || err.response?.data || 'Failed to create account';
-      showToast(typeof errMsg === 'string' ? errMsg : 'Registration failed', 'error');
+      const data = err.response?.data;
+      const errMsg = data?.error || data?.message || (typeof data === 'string' ? data : null) || 'Failed to create account';
+      showToast(errMsg, 'error');
     } finally {
       setSubmitting(false);
     }
