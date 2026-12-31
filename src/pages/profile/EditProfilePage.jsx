@@ -56,9 +56,9 @@ export const EditProfilePage = () => {
       setSaving(true);
       await userApi.updateProfile({
         name: name.trim(),
-        mobileNumber: mobileNumber.trim() || null,
+        mobileNumber: mobileNumber.trim(),
         locale: locale.trim() || 'en_US',
-        pictureUrl: pictureUrl || null,
+        pictureUrl: pictureUrl || '',
       });
 
       showToast('Profile updated successfully!', 'success');
