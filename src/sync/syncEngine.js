@@ -7,6 +7,41 @@ import { notifyRepositoryChanged, revokeBlobUrl, clearBlobUrlCache } from '../da
 let isSyncRunning = false;
 let isSyncCancelled = false;
 let syncGeneration = 0;
+let pushFailureCount = 0;
+let nextPushRetryAt = 0;
+
+const PUSH_RETRY_DELAYS_MS = [500, 1500];
+const PUSH_MAX_BACKOFF_MS = 60000;
+const PULL_DOWNLOAD_CONCURRENCY = 4;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isRetryablePushError = (err) => {
+  const status = err?.response?.status;
+  if (status != null && status >= 400 && status < 500 && status !== 429) {
+    return false;
+  }
+  return true;
+};
+
+const withPushRetry = async (operation, isCancelledOrLoggedOut) => {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await operation();
+    } catch (err) {
+      if (isCancelledOrLoggedOut() || !isRetryablePushError(err) || attempt >= PUSH_RETRY_DELAYS_MS.length) {
+        throw err;
+      }
+      const delay = PUSH_RETRY_DELAYS_MS[attempt++];
+      console.warn(`[SyncEngine] Push failed (attempt ${attempt}), retrying in ${delay}ms...`, err?.message || err);
+      await sleep(delay);
+      if (isCancelledOrLoggedOut()) {
+        throw err;
+      }
+    }
+  }
+};
 
 const resolveStoredUserId = (userId = null) => {
   if (userId != null && userId !== '' && userId !== 'unknown') return userId;
@@ -53,6 +88,8 @@ export const syncEngine = {
     console.log('[SyncEngine] Cancelling in-progress sync...');
     syncGeneration += 1;
     isSyncCancelled = true;
+    pushFailureCount = 0;
+    nextPushRetryAt = 0;
   },
 
   /**
@@ -84,8 +121,26 @@ export const syncEngine = {
       const deviceId = await deviceService.getOrRegisterDeviceId(effectiveUserId);
       if (isStaleRun(runGeneration)) return false;
 
-      // Phase 1: Push phase
-      await syncEngine.pushLocalChanges(deviceId, runGeneration);
+      // Phase 1: Push phase (respects exponential backoff after transient failures)
+      if (Date.now() < nextPushRetryAt) {
+        const waitSec = Math.ceil((nextPushRetryAt - Date.now()) / 1000);
+        console.log(`[SyncEngine] Push phase in backoff; retrying in ~${waitSec}s.`);
+      } else {
+        try {
+          await syncEngine.pushLocalChanges(deviceId, runGeneration);
+          pushFailureCount = 0;
+          nextPushRetryAt = 0;
+        } catch (pushErr) {
+          if (isStaleRun(runGeneration)) return false;
+          pushFailureCount += 1;
+          const backoffMs = Math.min(PUSH_MAX_BACKOFF_MS, 2000 * (2 ** (pushFailureCount - 1)));
+          nextPushRetryAt = Date.now() + backoffMs;
+          console.error(
+            `[SyncEngine] Push phase failed (failure #${pushFailureCount}); backing off for ${backoffMs}ms.`,
+            pushErr
+          );
+        }
+      }
       if (isStaleRun(runGeneration)) return false;
 
       // Phase 2: Pull phase
@@ -242,7 +297,10 @@ export const syncEngine = {
       }
 
       console.log(`[SyncEngine] Stage 1: Pushing ${clustersToSend.length} cluster upsert(s)...`);
-      const pushRes = await syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] });
+      const pushRes = await withPushRetry(
+        () => syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] }),
+        isCancelledOrLoggedOut
+      );
       await reconcileBatch(db.clusters, snapshot, {
         isDelete: false,
         isPhoto: false,
@@ -381,7 +439,10 @@ export const syncEngine = {
       }
 
       console.log(`[SyncEngine] Stage 2: Pushing ${photosToSend.length} photo upsert(s)...`);
-      const pushRes = await syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend });
+      const pushRes = await withPushRetry(
+        () => syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend }),
+        isCancelledOrLoggedOut
+      );
       const mappedLocalPhotoIds = await reconcileBatch(db.photos, snapshot, {
         isDelete: false,
         isPhoto: true,
@@ -418,7 +479,10 @@ export const syncEngine = {
 
       if (thumbnailUpdates.length > 0) {
         console.log(`[SyncEngine] Syncing thumbnailPhotoGlobalId for ${thumbnailUpdates.length} cluster(s)...`);
-        await syncApi.pushMutations({ deviceId, clusters: thumbnailUpdates, photos: [] });
+        await withPushRetry(
+          () => syncApi.pushMutations({ deviceId, clusters: thumbnailUpdates, photos: [] }),
+          isCancelledOrLoggedOut
+        );
       }
     }
 
@@ -452,7 +516,10 @@ export const syncEngine = {
       if (photosToSend.length === 0) continue;
 
       console.log(`[SyncEngine] Stage 3: Pushing ${photosToSend.length} photo delete(s)...`);
-      await syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend });
+      await withPushRetry(
+        () => syncApi.pushMutations({ deviceId, clusters: [], photos: photosToSend }),
+        isCancelledOrLoggedOut
+      );
       await reconcileBatch(db.photos, snapshot, { isDelete: true, isPhoto: true });
     }
 
@@ -485,7 +552,10 @@ export const syncEngine = {
       if (clustersToSend.length === 0) continue;
 
       console.log(`[SyncEngine] Stage 4: Pushing ${clustersToSend.length} cluster delete(s)...`);
-      await syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] });
+      await withPushRetry(
+        () => syncApi.pushMutations({ deviceId, clusters: clustersToSend, photos: [] }),
+        isCancelledOrLoggedOut
+      );
       await reconcileBatch(db.clusters, snapshot, { isDelete: true, isPhoto: false });
     }
 
@@ -567,17 +637,34 @@ export const syncEngine = {
 
       console.log(`[SyncEngine] Received ${clusters.length} cluster deltas, ${photos.length} photo deltas.`);
 
-      // Pre-download image blobs for non-echo, non-deleted photos
-      const externalPhotosWithUrls = photos.filter(
-        (p) => !p.isEcho && !p.isDeleted && p.photoUrl
-      );
+      // Pre-download image blobs for non-echo, non-deleted photos that are new or changed URL
+      const externalPhotosWithUrls = photos.filter((p) => !p.isEcho && !p.isDeleted && p.photoUrl);
+      const existingByGlobalPhotoId = new Map();
+      if (externalPhotosWithUrls.length > 0) {
+        const existingRows = await db.photos
+          .where('globalPhotoId')
+          .anyOf(externalPhotosWithUrls.map((p) => p.photoId))
+          .toArray();
+        existingRows.forEach((row) => existingByGlobalPhotoId.set(row.globalPhotoId, row));
+      }
+
+      const photosNeedingDownload = externalPhotosWithUrls.filter((p) => {
+        const existing = existingByGlobalPhotoId.get(p.photoId);
+        if (!existing) return true;
+        return existing.photoUrl !== p.photoUrl || !existing.fileBlob;
+      });
+
       const downloadedBlobs = new Map();
-      await Promise.all(
-        externalPhotosWithUrls.map(async (p) => {
-          const blob = await downloadImageBlob(p.photoUrl);
-          if (blob) downloadedBlobs.set(p.photoId, blob);
-        })
-      );
+      for (let i = 0; i < photosNeedingDownload.length; i += PULL_DOWNLOAD_CONCURRENCY) {
+        if (isStaleRun(runGeneration)) break;
+        const chunk = photosNeedingDownload.slice(i, i + PULL_DOWNLOAD_CONCURRENCY);
+        await Promise.all(
+          chunk.map(async (p) => {
+            const blob = await downloadImageBlob(p.photoUrl);
+            if (blob) downloadedBlobs.set(p.photoId, blob);
+          })
+        );
+      }
 
       // Re-check cancellation right before committing to IndexedDB
       if (isStaleRun(runGeneration)) {
@@ -711,11 +798,25 @@ export const syncEngine = {
                 if (p.originalTakenAt !== undefined) updates.originalTakenAt = p.originalTakenAt;
                 if (p.takenAt) updates.takenAt = p.takenAt;
                 if (p.visibility && existing.visibility !== p.visibility) updates.visibility = p.visibility;
-                if (p.photoUrl && existing.photoUrl !== p.photoUrl) updates.photoUrl = p.photoUrl;
-                if (p.previewUrl && existing.previewPhotoUrl !== p.previewUrl) updates.previewPhotoUrl = p.previewUrl;
-                if (p.thumbnailUrl && existing.thumbnailPhotoUrl !== p.thumbnailUrl) updates.thumbnailPhotoUrl = p.thumbnailUrl;
-                if (blob) {
+                if (p.photoUrl && existing.photoUrl !== p.photoUrl) {
+                  updates.photoUrl = p.photoUrl;
+                  updates.fileBlob = blob || null;
+                  revokeBlobUrl(existing.localPhotoId);
+                  revokeBlobUrl(existing.globalPhotoId);
+                } else if (blob) {
                   updates.fileBlob = blob;
+                  revokeBlobUrl(existing.localPhotoId);
+                  revokeBlobUrl(existing.globalPhotoId);
+                }
+                if (p.previewUrl && existing.previewPhotoUrl !== p.previewUrl) {
+                  updates.previewPhotoUrl = p.previewUrl;
+                  updates.previewBlob = null;
+                  revokeBlobUrl(existing.localPhotoId);
+                  revokeBlobUrl(existing.globalPhotoId);
+                }
+                if (p.thumbnailUrl && existing.thumbnailPhotoUrl !== p.thumbnailUrl) {
+                  updates.thumbnailPhotoUrl = p.thumbnailUrl;
+                  updates.thumbnailBlob = null;
                   revokeBlobUrl(existing.localPhotoId);
                   revokeBlobUrl(existing.globalPhotoId);
                 }

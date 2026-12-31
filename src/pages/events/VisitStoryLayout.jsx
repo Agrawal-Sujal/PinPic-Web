@@ -13,7 +13,7 @@ import {
   ChevronRight,
   History,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 import { useToast } from '../../context/ToastContext';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
@@ -93,16 +93,14 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
     }
   };
 
+  const startFull = safeFormatDate(collection.startDate, 'MMM d, yyyy', null);
+  const endFull = safeFormatDate(collection.endDate, 'MMM d, yyyy', null);
   const formattedDateRange =
-    collection.startDate && collection.endDate
-      ? format(new Date(collection.startDate), 'MMM d, yyyy') ===
-        format(new Date(collection.endDate), 'MMM d, yyyy')
-        ? format(new Date(collection.startDate), 'MMMM d, yyyy')
-        : `${format(new Date(collection.startDate), 'MMM d')} – ${format(
-            new Date(collection.endDate),
-            'MMM d, yyyy'
-          )}`
-      : 'Visit';
+    startFull && endFull
+      ? startFull === endFull
+        ? safeFormatDate(collection.startDate, 'MMMM d, yyyy', startFull)
+        : `${safeFormatDate(collection.startDate, 'MMM d', startFull)} – ${endFull}`
+      : startFull || 'Visit';
 
   return (
     <div className="min-h-screen pb-28 bg-pinpic-bg-light dark:bg-pinpic-bg-dark text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark">
@@ -311,7 +309,7 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
                     {photoDate && (
                       <div className="flex items-center gap-1 truncate font-semibold text-white">
                         <Clock className="w-2.5 h-2.5 text-pinpic-coral-dark flex-shrink-0" />
-                        <span>{format(photoDate, 'MMM d • h:mm a')}</span>
+                        <span>{safeFormatDate(photoDate, 'MMM d • h:mm a')}</span>
                       </div>
                     )}
                     {locationText && (
@@ -378,7 +376,7 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
                         {item.title}
                       </h4>
                       <p className="text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark">
-                        {item.startDate ? format(new Date(item.startDate), 'MMM yyyy') : 'Past Visit'} • {item.photoCount} photos
+                        {safeFormatDate(item.startDate, 'MMM yyyy', 'Past Visit')} • {item.photoCount} photos
                       </p>
                     </div>
                   </div>

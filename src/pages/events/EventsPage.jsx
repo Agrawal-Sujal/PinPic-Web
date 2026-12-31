@@ -11,7 +11,7 @@ import {
   Sun,
   Image as ImageIcon,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
 import CreateCollectionModal from '../../components/events/CreateCollectionModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -105,16 +105,14 @@ export const EventsPage = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {collections.map((item) => {
               const coverUrl = item.coverPhoto?.photoUrl;
+              const startText = safeFormatDate(item.startDate, 'MMM d, yyyy', null);
+              const endText = safeFormatDate(item.endDate, 'MMM d, yyyy', null);
               const dateText =
-                item.startDate && item.endDate
-                  ? format(new Date(item.startDate), 'MMM d, yyyy') ===
-                    format(new Date(item.endDate), 'MMM d, yyyy')
-                    ? format(new Date(item.startDate), 'MMM d, yyyy')
-                    : `${format(new Date(item.startDate), 'MMM d')} – ${format(
-                        new Date(item.endDate),
-                        'MMM d, yyyy'
-                      )}`
-                  : null;
+                startText && endText
+                  ? startText === endText
+                    ? startText
+                    : `${safeFormatDate(item.startDate, 'MMM d', startText)} – ${endText}`
+                  : startText || endText || null;
 
               return (
                 <div

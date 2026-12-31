@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Trash2, AlertTriangle, X, Check } from 'lucide-react';
 
 export const DeleteCollectionModal = ({ isOpen, collection, onClose, onConfirm }) => {
   const [deletePhotos, setDeletePhotos] = useState(false); // Default MUST be false (keep photos)
+
+  useEffect(() => {
+    if (isOpen) {
+      setDeletePhotos(false);
+    }
+  }, [isOpen, collection]);
 
   if (!isOpen || !collection) return null;
 

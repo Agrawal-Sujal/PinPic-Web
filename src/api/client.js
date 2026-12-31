@@ -4,10 +4,13 @@ import { clearLocalDatabase } from '../db/appDatabase';
 // Create base axios instance
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
 });
+
+let isHandlingUnauthorized = false;
 
 // Intercept requests to add JWT token
 api.interceptors.request.use(
@@ -28,9 +31,21 @@ api.interceptors.response.use(
     if (error.response && error.response.status === 401) {
       const isAuthRoute = window.location.pathname.startsWith('/login') ||
                           window.location.pathname.startsWith('/signup');
-      if (!isAuthRoute) {
+      if (!isAuthRoute && !isHandlingUnauthorized) {
+        isHandlingUnauthorized = true;
+
+        try {
+          const { default: syncScheduler } = await import('../sync/syncScheduler');
+          syncScheduler.stopPeriodicSync();
+        } catch (_) {}
+
         try {
           await clearLocalDatabase();
+        } catch (_) {}
+
+        try {
+          const { clearBlobUrlCache } = await import('../data/localPhotoRepository');
+          clearBlobUrlCache();
         } catch (_) {}
 
         try {

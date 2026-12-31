@@ -241,7 +241,7 @@ export const TripStopMarker = ({ photo, index, isCurrentReplay = false, isSelect
     [photo, index, isCurrentReplay, isSelected]
   );
 
-  if (!photo?.location?.latitude || !photo?.location?.longitude) return null;
+  if (photo?.location?.latitude == null || photo?.location?.longitude == null) return null;
 
   return (
     <Marker

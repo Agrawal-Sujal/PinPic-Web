@@ -14,7 +14,7 @@ import {
   Navigation,
   Compass,
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormatDate } from '../../utils/dateUtils';
 import { useToast } from '../../context/ToastContext';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
@@ -95,9 +95,7 @@ export const DayOutStoryLayout = ({ collection, onReload }) => {
     }
   };
 
-  const dateStr = collection.startDate
-    ? format(new Date(collection.startDate), 'EEEE, MMMM d, yyyy')
-    : 'Day Out';
+  const dateStr = safeFormatDate(collection.startDate, 'EEEE, MMMM d, yyyy', 'Day Out');
 
   return (
     <div className="min-h-screen pb-28 bg-pinpic-bg-light dark:bg-pinpic-bg-dark text-pinpic-text-primary-light dark:text-pinpic-text-primary-dark">

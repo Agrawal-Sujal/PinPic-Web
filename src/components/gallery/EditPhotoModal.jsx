@@ -18,6 +18,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { buildValidatedDate } from '../../utils/dateUtils';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
@@ -126,8 +127,8 @@ const combineDateAndTime = (dateStr, timeStr) => {
     if (period === 'AM' && hours === 12) hours = 0;
   }
 
-  const combined = new Date(year, month, day, hours, minutes, 0, 0);
-  return Number.isNaN(combined.getTime()) ? null : combined.toISOString();
+  const combined = buildValidatedDate(year, month, day, hours, minutes, 0);
+  return combined ? combined.toISOString() : null;
 };
 
 export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Clock as ClockIcon } from 'lucide-react';
 
 /**
@@ -30,6 +30,12 @@ export const TimePickerModal = ({ isOpen, onClose, initialTime, onSelectTime }) 
 
   const [time, setTime] = useState(() => parseInitialTime());
   const [activeUnit, setActiveUnit] = useState('hour'); // 'hour' | 'minute'
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setTime(parseInitialTime());
+    setActiveUnit('hour');
+  }, [isOpen, initialTime]);
 
   if (!isOpen) return null;
 
