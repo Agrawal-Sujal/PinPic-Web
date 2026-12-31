@@ -8,6 +8,7 @@ let isSyncQueued = false;
 let debounceTimeoutId = null;
 let activeUserId = null;
 let listenersAttached = false;
+let schedulerGeneration = 0;
 
 const getFallbackUserId = () => {
   if (activeUserId) return activeUserId;
@@ -71,15 +72,21 @@ export const syncScheduler = {
       clearTimeout(debounceTimeoutId);
     }
 
+    const scheduledGen = schedulerGeneration;
     debounceTimeoutId = setTimeout(async () => {
+      debounceTimeoutId = null;
+      if (scheduledGen !== schedulerGeneration) return;
+
       setSyncStatus(true);
       try {
         await syncEngine.executeSync(resolvedUid);
       } finally {
-        setSyncStatus(false);
-        if (isSyncQueued) {
-          isSyncQueued = false;
-          syncScheduler.scheduleSync(getFallbackUserId());
+        if (scheduledGen === schedulerGeneration) {
+          setSyncStatus(false);
+          if (isSyncQueued) {
+            isSyncQueued = false;
+            syncScheduler.scheduleSync(getFallbackUserId());
+          }
         }
       }
     }, 300);
@@ -107,6 +114,8 @@ export const syncScheduler = {
    * Stop periodic sync (e.g. on user logout)
    */
   stopPeriodicSync: () => {
+    schedulerGeneration += 1;
+    isSyncQueued = false;
     if (debounceTimeoutId) {
       clearTimeout(debounceTimeoutId);
       debounceTimeoutId = null;

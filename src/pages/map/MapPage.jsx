@@ -64,6 +64,7 @@ export const MapPage = () => {
   const [pendingPhotos, setPendingPhotos] = useState([]); // [{ file, previewUrl, name }]
   const [dateText, setDateText] = useState('');
   const [timeText, setTimeText] = useState('');
+  const [addPhotoVisibility, setAddPhotoVisibility] = useState('PRIVATE');
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [isTimePickerOpen, setIsTimePickerOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -389,6 +390,7 @@ export const MapPage = () => {
     setPendingPhotos([]);
     setDateText('');
     setTimeText('');
+    setAddPhotoVisibility('PRIVATE');
   };
 
   // Step 3: Submit and upload all selected photos
@@ -455,7 +457,7 @@ export const MapPage = () => {
         },
         dateStr: isoDateStr,
         userId: user?.userId,
-        visibility: 'PUBLIC',
+        visibility: addPhotoVisibility,
       });
 
       const count = pendingPhotos.length;
@@ -768,6 +770,8 @@ export const MapPage = () => {
         timeText={timeText}
         onTimeTextChange={setTimeText}
         onOpenTimePicker={() => setIsTimePickerOpen(true)}
+        visibility={addPhotoVisibility}
+        onVisibilityChange={setAddPhotoVisibility}
         onSubmit={handleSubmitAddPhotos}
         onCancel={handleCancelAddPhoto}
         isUploading={isUploading}

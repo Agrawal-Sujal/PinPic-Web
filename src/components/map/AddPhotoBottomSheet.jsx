@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { MapPin, Image as ImageIcon, Calendar, Clock, Plus, X, Upload, Loader2 } from 'lucide-react';
+import { MapPin, Image as ImageIcon, Calendar, Clock, Plus, X, Upload, Loader2, Lock, Globe } from 'lucide-react';
 
 /**
  * Bottom Sheet for the 3-step Add Photo flow matching Android's AddPhotoBottomSheetContent:
@@ -19,6 +19,8 @@ export const AddPhotoBottomSheet = ({
   timeText,
   onTimeTextChange,
   onOpenTimePicker,
+  visibility = 'PRIVATE',
+  onVisibilityChange,
   onSubmit,
   onCancel,
   isUploading = false,
@@ -204,6 +206,38 @@ export const AddPhotoBottomSheet = ({
                     title="Open clock"
                   >
                     <Clock className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              {/* Visibility Selector */}
+              <div>
+                <label className="block text-xs font-semibold text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark mb-1">
+                  Visibility
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onVisibilityChange?.('PRIVATE')}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                      visibility === 'PRIVATE'
+                        ? 'bg-pinpic-coral/10 border-pinpic-coral text-pinpic-coral'
+                        : 'bg-white dark:bg-pinpic-surface-dark border-pinpic-border-light dark:border-pinpic-outline-dark text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Private</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onVisibilityChange?.('PUBLIC')}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                      visibility === 'PUBLIC'
+                        ? 'bg-pinpic-coral/10 border-pinpic-coral text-pinpic-coral'
+                        : 'bg-white dark:bg-pinpic-surface-dark border-pinpic-border-light dark:border-pinpic-outline-dark text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Public</span>
                   </button>
                 </div>
               </div>
