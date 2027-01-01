@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Lock, Globe } from 'lucide-react';
 
 export const ChangeVisibilityModal = ({
@@ -9,6 +9,12 @@ export const ChangeVisibilityModal = ({
   onApply,
 }) => {
   const [selectedVisibility, setSelectedVisibility] = useState(initialVisibility);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedVisibility(initialVisibility);
+    }
+  }, [isOpen, initialVisibility]);
 
   if (!isOpen) return null;
 
@@ -30,7 +36,7 @@ export const ChangeVisibilityModal = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 animate-in fade-in">
       <div className="w-full sm:max-w-md bg-pinpic-surface-light dark:bg-pinpic-surface-container-dark rounded-t-3xl sm:rounded-3xl border border-pinpic-border-light dark:border-pinpic-outline-dark shadow-2xl p-6 animate-in slide-in-from-bottom-5">
         <div className="flex items-center justify-between pb-3 border-b border-pinpic-border-light dark:border-pinpic-outline-dark">
           <div>

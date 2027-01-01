@@ -2,15 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Settings, Edit3, Grid, User, MapPin } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { userApi } from '../../api/userApi';
 import { localPhotoRepository } from '../../data/localPhotoRepository';
+import { downloadSelectedPhotos } from '../../utils/downloadPhotos';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
 import EditPhotoModal from '../../components/gallery/EditPhotoModal';
+import ChangeVisibilityModal from '../../components/gallery/ChangeVisibilityModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import FollowListModal from '../../components/profile/FollowListModal';
 
 export const ProfilePage = () => {
   const { user, refreshProfile } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
 
   const [profile, setProfile] = useState(user || {});
@@ -20,6 +24,7 @@ export const ProfilePage = () => {
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [editingPhoto, setEditingPhoto] = useState(null);
+  const [visibilityTargetPhoto, setVisibilityTargetPhoto] = useState(null);
   const [followModalOpen, setFollowModalOpen] = useState(false);
   const [followModalTab, setFollowModalTab] = useState('followers');
 
@@ -190,6 +195,57 @@ export const ProfilePage = () => {
         isOpen={viewerOpen}
         onClose={() => setViewerOpen(false)}
         onEdit={(photo) => setEditingPhoto(photo)}
+        onVisibilityChange={(photo) => setVisibilityTargetPhoto(photo)}
+        onDownload={async (photo) => {
+          const photoId = photo?.photoId || photo?.id;
+          if (!photoId) return;
+          try {
+            const result = await downloadSelectedPhotos([photoId]);
+            if (result.downloadedCount === 0) {
+              showToast('Could not download photo. Please check your connection.', 'error');
+            } else {
+              showToast('Photo downloaded', 'success');
+            }
+          } catch (err) {
+            console.error('Download error:', err);
+            showToast('Failed to download photo', 'error');
+          }
+        }}
+        onDelete={async (photoId) => {
+          try {
+            await localPhotoRepository.deletePhotos([photoId]);
+            showToast('Photo deleted', 'success');
+            setPhotos((prev) => prev.filter((p) => (p.photoId || p.id) !== photoId));
+          } catch (err) {
+            console.error('Delete photo error:', err);
+            showToast('Failed to delete photo', 'error');
+          }
+        }}
+      />
+
+      {/* Change Visibility Modal */}
+      <ChangeVisibilityModal
+        isOpen={Boolean(visibilityTargetPhoto)}
+        selectedCount={1}
+        initialVisibility={visibilityTargetPhoto?.visibility || 'PUBLIC'}
+        onClose={() => setVisibilityTargetPhoto(null)}
+        onApply={async (newVisibility) => {
+          const targetId = visibilityTargetPhoto?.photoId || visibilityTargetPhoto?.id;
+          if (!targetId) return;
+          try {
+            await localPhotoRepository.updatePhotosVisibility([targetId], newVisibility);
+            showToast(`Updated visibility to ${newVisibility}`, 'success');
+            setPhotos((prev) =>
+              prev.map((p) =>
+                (p.photoId || p.id) === targetId ? { ...p, visibility: newVisibility } : p
+              )
+            );
+            setVisibilityTargetPhoto(null);
+          } catch (err) {
+            console.error('Visibility update error:', err);
+            showToast('Failed to update visibility', 'error');
+          }
+        }}
       />
 
       {/* Edit Photo Details Modal */}
@@ -197,7 +253,18 @@ export const ProfilePage = () => {
         isOpen={Boolean(editingPhoto)}
         photo={editingPhoto}
         onClose={() => setEditingPhoto(null)}
-        onSaved={() => {}}
+        onSaved={(updated) => {
+          if (updated) {
+            setPhotos((prev) =>
+              prev.map((p) =>
+                (p.localPhotoId && p.localPhotoId === updated.localPhotoId) ||
+                (p.photoId && p.photoId === updated.photoId)
+                  ? { ...p, ...updated }
+                  : p
+              )
+            );
+          }
+        }}
       />
 
       {/* Followers / Following Modal */}

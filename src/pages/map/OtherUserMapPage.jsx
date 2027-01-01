@@ -133,6 +133,21 @@ export const OtherUserMapPage = () => {
         location: { latitude: node.lat, longitude: node.lon },
         photos,
       });
+    } else if (photos.length === 1) {
+      const singlePhoto = photos[0];
+      const normalizedPhoto = {
+        ...singlePhoto,
+        photoId: singlePhoto.photoId || singlePhoto.id || node.pointId || String(node.id),
+        name: singlePhoto.name || singlePhoto.photoName || 'Shared Moment',
+        photoUrl: singlePhoto.photoUrl || singlePhoto.previewUrl || node.thumbnailUrl,
+        location: singlePhoto.location || { latitude: node.lat, longitude: node.lon },
+        takenAt: singlePhoto.takenAt || null,
+        visibility: singlePhoto.visibility || node.originalCluster?.visibility || 'PUBLIC',
+      };
+      setSelectedNode(null);
+      setSelectedClusterDetail(null);
+      setFullScreenPhotos([normalizedPhoto]);
+      setFullScreenIndex(0);
     }
   }, []);
 

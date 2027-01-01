@@ -21,9 +21,11 @@ import TimePickerModal from '../../components/map/TimePickerModal';
 import TripReplayOverlay from '../../components/map/TripReplayOverlay';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
 import EditPhotoModal from '../../components/gallery/EditPhotoModal';
+import ChangeVisibilityModal from '../../components/gallery/ChangeVisibilityModal';
 import LogoHeader from '../../components/common/LogoHeader';
 import MapClusteringSystem, { createOverviewBoundsFit } from '../../domain/map/MapClusteringSystem';
 import { buildValidatedDate } from '../../utils/dateUtils';
+import { downloadSelectedPhotos } from '../../utils/downloadPhotos';
 
 export const MapPage = () => {
   const { user } = useAuth();
@@ -75,6 +77,7 @@ export const MapPage = () => {
   const [fullScreenPhotos, setFullScreenPhotos] = useState([]);
   const [fullScreenIndex, setFullScreenIndex] = useState(0);
   const [editingPhoto, setEditingPhoto] = useState(null);
+  const [visibilityTargetPhoto, setVisibilityTargetPhoto] = useState(null);
 
   const { isSyncing, triggerSync } = useSyncStatus();
   const { clusterRadius, ensureLoadedRadius, changeClusterRadius } = useClusterRadius();
@@ -268,12 +271,28 @@ export const MapPage = () => {
     }
 
     if (node.isCluster || photos.length > 1) {
+      setSelectedNode(node);
       setSelectedClusterDetail({
         clusterId: node.pointId || String(node.id),
         photoCount: photos.length || node.count,
         location: { latitude: node.lat, longitude: node.lon },
         photos,
       });
+    } else if (photos.length === 1) {
+      const singlePhoto = photos[0];
+      const normalizedPhoto = {
+        ...singlePhoto,
+        photoId: singlePhoto.photoId || singlePhoto.id || node.pointId || String(node.id),
+        name: singlePhoto.name || singlePhoto.photoName || 'Pinned Memory',
+        photoUrl: singlePhoto.photoUrl || singlePhoto.url || singlePhoto.previewUrl || node.thumbnailUrl,
+        location: singlePhoto.location || { latitude: node.lat, longitude: node.lon },
+        takenAt: singlePhoto.takenAt || null,
+        visibility: singlePhoto.visibility || node.originalCluster?.visibility || 'PRIVATE',
+      };
+      setSelectedNode(null);
+      setSelectedClusterDetail(null);
+      setFullScreenPhotos([normalizedPhoto]);
+      setFullScreenIndex(0);
     }
   }, [addPhotoMode, mapZoom]);
 
@@ -742,9 +761,11 @@ export const MapPage = () => {
               isCurrentReplay={isReplaying && replayIndex === idx}
               isSelected={selectedTripPhoto?.photoId === photo.photoId}
               onClick={(clicked) => {
-                setSelectedTripPhoto(clicked);
                 setSelectedNode(null);
                 setSelectedClusterDetail(null);
+                setSelectedTripPhoto(null);
+                setFullScreenPhotos(tripPhotosWithCoords);
+                setFullScreenIndex(idx);
               }}
             />
           ))}
@@ -857,6 +878,79 @@ export const MapPage = () => {
         isOpen={fullScreenPhotos.length > 0}
         onClose={() => setFullScreenPhotos([])}
         onEdit={(photo) => setEditingPhoto(photo)}
+        onVisibilityChange={(photo) => setVisibilityTargetPhoto(photo)}
+        onDownload={async (photo) => {
+          const photoId = photo?.photoId || photo?.id;
+          if (!photoId) return;
+          try {
+            const result = await downloadSelectedPhotos([photoId]);
+            if (result.downloadedCount === 0) {
+              showToast('Could not download photo. Please check your connection.', 'error');
+            } else {
+              showToast('Photo downloaded', 'success');
+            }
+          } catch (err) {
+            console.error('Download error:', err);
+            showToast('Failed to download photo', 'error');
+          }
+        }}
+        onDelete={async (photoId) => {
+          try {
+            await localPhotoRepository.deletePhotos([photoId]);
+            showToast('Photo deleted', 'success');
+            setFullScreenPhotos((prev) =>
+              prev.filter((p) => (p.photoId || p.id) !== photoId)
+            );
+            setSelectedClusterDetail((prev) => {
+              if (!prev?.photos) return prev;
+              const remaining = prev.photos.filter(
+                (p) => (p.photoId || p.id) !== photoId
+              );
+              return remaining.length > 0
+                ? { ...prev, photos: remaining, photoCount: remaining.length }
+                : null;
+            });
+            fetchAndIndexClusters();
+          } catch (err) {
+            console.error('Delete photo error:', err);
+            showToast('Failed to delete photo', 'error');
+          }
+        }}
+      />
+
+      {/* Change Visibility Modal */}
+      <ChangeVisibilityModal
+        isOpen={Boolean(visibilityTargetPhoto)}
+        selectedCount={1}
+        initialVisibility={visibilityTargetPhoto?.visibility || 'PUBLIC'}
+        onClose={() => setVisibilityTargetPhoto(null)}
+        onApply={async (newVisibility) => {
+          const targetId = visibilityTargetPhoto?.photoId || visibilityTargetPhoto?.id;
+          if (!targetId) return;
+          try {
+            await localPhotoRepository.updatePhotosVisibility([targetId], newVisibility);
+            showToast(`Updated visibility to ${newVisibility}`, 'success');
+            setFullScreenPhotos((prev) =>
+              prev.map((p) =>
+                (p.photoId || p.id) === targetId ? { ...p, visibility: newVisibility } : p
+              )
+            );
+            setSelectedClusterDetail((prev) => {
+              if (!prev?.photos) return prev;
+              return {
+                ...prev,
+                photos: prev.photos.map((p) =>
+                  (p.photoId || p.id) === targetId ? { ...p, visibility: newVisibility } : p
+                ),
+              };
+            });
+            setVisibilityTargetPhoto(null);
+            fetchAndIndexClusters();
+          } catch (err) {
+            console.error('Visibility update error:', err);
+            showToast('Failed to update visibility', 'error');
+          }
+        }}
       />
 
       {/* Edit Photo Details Modal */}
