@@ -292,7 +292,7 @@ export const localCollectionRepository = {
           return {
             ...c,
             coverPhoto,
-            photoCount: c.photoIds ? c.photoIds.length : 0,
+            photoCount: memberPhotos.length,
             startDate,
             endDate,
           };
@@ -353,14 +353,19 @@ export const localCollectionRepository = {
         photos.sort((a, b) => new Date(a.takenAt || 0) - new Date(b.takenAt || 0));
       }
 
-      // Resolve cover photo
+      // Resolve cover photo (handles "local:X", "global:X", and raw numeric IDs)
       let coverPhoto = null;
-      if (collection.coverPhotoId) {
-        coverPhoto = photos.find(
-          (p) =>
-            String(p.localPhotoId) === String(collection.coverPhotoId) ||
-            String(p.globalPhotoId) === String(collection.coverPhotoId)
-        );
+      if (collection.coverPhotoId != null) {
+        const coverIdStr = String(collection.coverPhotoId);
+        coverPhoto = photos.find((p) => {
+          const candidates = new Set([String(p.localPhotoId), `local:${p.localPhotoId}`]);
+          if (p.globalPhotoId != null) {
+            candidates.add(String(p.globalPhotoId));
+            candidates.add(`global:${p.globalPhotoId}`);
+          }
+          if (p.photoId != null) candidates.add(String(p.photoId));
+          return candidates.has(coverIdStr);
+        });
       }
       if (!coverPhoto && photos.length > 0) {
         coverPhoto = photos[0];
@@ -504,10 +509,18 @@ export const localCollectionRepository = {
     const collection = await db.collections.get(collectionId);
     if (!collection) return;
 
-    const currentSet = new Set((collection.photoIds || []).map(String));
-    newPhotoIds.forEach((id) => currentSet.add(String(id)));
+    const combinedRaw = [...(collection.photoIds || []), ...newPhotoIds];
+    const resolved = await resolvePhotosByIds(combinedRaw);
+    const seenLocal = new Set();
+    const updatedPhotoIds = [];
+    for (const p of resolved) {
+      if (seenLocal.has(p.localPhotoId)) continue;
+      seenLocal.add(p.localPhotoId);
+      updatedPhotoIds.push(
+        p.globalPhotoId != null ? String(p.globalPhotoId) : `local:${p.localPhotoId}`
+      );
+    }
 
-    const updatedPhotoIds = Array.from(currentSet);
     const memberPhotos = await localCollectionRepository.getPhotosForIds(updatedPhotoIds);
     const centroid = calculateCentroid(memberPhotos);
 

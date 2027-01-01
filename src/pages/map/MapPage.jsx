@@ -244,8 +244,8 @@ export const MapPage = () => {
 
     if (node.isCluster || photos.length > 1) {
       setSelectedClusterDetail({
-        clusterId: node.id,
-        photoCount: node.count,
+        clusterId: node.pointId || String(node.id),
+        photoCount: photos.length || node.count,
         location: { latitude: node.lat, longitude: node.lon },
         photos,
       });
@@ -491,17 +491,18 @@ export const MapPage = () => {
     : selectedNode && !selectedNode.isCluster && selectedNode.count === 1
     ? (() => {
         const singlePhoto = selectedNode.originalCluster?.photos?.[0];
+        if (!singlePhoto) return null;
         return {
-          ...(singlePhoto || {}),
-          photoId: singlePhoto?.photoId || selectedNode.pointId || String(selectedNode.id),
-          name: singlePhoto?.name || singlePhoto?.photoName || 'Pinned Memory',
-          photoUrl: singlePhoto?.photoUrl || selectedNode.thumbnailUrl,
-          location: singlePhoto?.location || {
+          ...singlePhoto,
+          photoId: singlePhoto.photoId,
+          name: singlePhoto.name || singlePhoto.photoName || 'Pinned Memory',
+          photoUrl: singlePhoto.photoUrl || singlePhoto.displayPreviewUrl || selectedNode.thumbnailUrl,
+          location: singlePhoto.location || {
             latitude: selectedNode.lat,
             longitude: selectedNode.lon,
           },
-          takenAt: singlePhoto?.takenAt || null,
-          visibility: singlePhoto?.visibility || selectedNode.originalCluster?.visibility || 'PUBLIC',
+          takenAt: singlePhoto.takenAt || null,
+          visibility: singlePhoto.visibility || selectedNode.originalCluster?.visibility || 'PUBLIC',
         };
       })()
     : null;
@@ -851,7 +852,28 @@ export const MapPage = () => {
             if (!updated.location) {
               setSelectedNode(null);
               setSelectedTripPhoto(null);
+              setSelectedClusterDetail((prev) => {
+                if (!prev?.photos) return prev;
+                const remaining = prev.photos.filter(
+                  (p) =>
+                    !(p.localPhotoId && p.localPhotoId === updated.localPhotoId) &&
+                    !(p.photoId && p.photoId === updated.photoId)
+                );
+                return remaining.length > 0
+                  ? { ...prev, photos: remaining, photoCount: remaining.length }
+                  : null;
+              });
             } else {
+              setSelectedClusterDetail((prev) => {
+                if (!prev?.photos) return prev;
+                const nextPhotos = prev.photos.map((p) =>
+                  (p.localPhotoId && p.localPhotoId === updated.localPhotoId) ||
+                  (p.photoId && p.photoId === updated.photoId)
+                    ? { ...p, ...updated }
+                    : p
+                );
+                return { ...prev, photos: nextPhotos };
+              });
               if (
                 selectedTripPhoto &&
                 ((selectedTripPhoto.localPhotoId && selectedTripPhoto.localPhotoId === updated.localPhotoId) ||

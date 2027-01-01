@@ -128,8 +128,8 @@ export const OtherUserMapPage = () => {
 
     if (node.isCluster || photos.length > 1) {
       setSelectedClusterDetail({
-        clusterId: node.id,
-        photoCount: node.count,
+        clusterId: node.pointId || String(node.id),
+        photoCount: photos.length || node.count,
         location: { latitude: node.lat, longitude: node.lon },
         photos,
       });
@@ -137,14 +137,19 @@ export const OtherUserMapPage = () => {
   }, []);
 
   const selectedPhotoForCard = selectedNode && !selectedNode.isCluster && selectedNode.count === 1
-    ? {
-        photoId: selectedNode.pointId || String(selectedNode.id),
-        name: selectedNode.originalCluster?.photos?.[0]?.name || 'Shared Moment',
-        photoUrl: selectedNode.thumbnailUrl,
-        location: { latitude: selectedNode.lat, longitude: selectedNode.lon },
-        takenAt: selectedNode.originalCluster?.photos?.[0]?.takenAt || null,
-        visibility: selectedNode.originalCluster?.visibility || 'PUBLIC',
-      }
+    ? (() => {
+        const singlePhoto = selectedNode.originalCluster?.photos?.[0];
+        if (!singlePhoto) return null;
+        return {
+          ...singlePhoto,
+          photoId: singlePhoto.photoId,
+          name: singlePhoto.name || singlePhoto.photoName || 'Shared Moment',
+          photoUrl: singlePhoto.photoUrl || singlePhoto.previewUrl || selectedNode.thumbnailUrl,
+          location: singlePhoto.location || { latitude: selectedNode.lat, longitude: selectedNode.lon },
+          takenAt: singlePhoto.takenAt || null,
+          visibility: singlePhoto.visibility || selectedNode.originalCluster?.visibility || 'PUBLIC',
+        };
+      })()
     : null;
 
   return (
