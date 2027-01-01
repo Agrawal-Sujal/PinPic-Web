@@ -34,6 +34,18 @@ function MapBoundsController({ boundsFit }) {
     const padTop = Math.min(96, Math.floor(size.y * 0.18));
     const padBottom = Math.min(104, Math.floor(size.y * 0.2));
 
+    if (boundsFit.minZoom != null) {
+      const maxZoom = boundsFit.maxZoom ?? map.getMaxZoom();
+      const boundsZoom = map.getBoundsZoom(leafletBounds, false, L.point(padX * 2, padTop + padBottom));
+      const targetZoom = Math.max(boundsFit.minZoom, Math.min(boundsZoom, maxZoom));
+      if (animate) {
+        map.flyTo(leafletBounds.getCenter(), targetZoom, { duration: 0.45 });
+      } else {
+        map.setView(leafletBounds.getCenter(), targetZoom, { animate: false });
+      }
+      return;
+    }
+
     map.fitBounds(leafletBounds, {
       paddingTopLeft: [padX, padTop],
       paddingBottomRight: [padX, padBottom],

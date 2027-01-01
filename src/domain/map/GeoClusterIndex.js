@@ -29,6 +29,10 @@ export class ClusterNode {
   get isCluster() {
     return this.pointId == null || this.count > 1;
   }
+
+  get isMergedCluster() {
+    return this.pointId == null && Array.isArray(this.childIds) && this.childIds.length > 0;
+  }
 }
 
 export class BBox {

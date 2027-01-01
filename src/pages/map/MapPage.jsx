@@ -219,6 +219,31 @@ export const MapPage = () => {
     // If user is currently in add photo flow, do not intercept with node details
     if (addPhotoMode !== 'NONE') return;
 
+    // Clicking a merged cluster zooms in to reveal its direct children instead of opening photos
+    if (node.isMergedCluster) {
+      const children = clusteringSystem.current.getChildren(node.id);
+      const MAX_MAP_ZOOM = 20;
+      const currentZoom = lastCameraRef.current?.zoom ?? mapZoom;
+      const targetZoom = Math.min(node.zoom + 1, MAX_MAP_ZOOM);
+      const hasDistinctCoords =
+        children.length > 0 &&
+        children.some((child) => child.lat !== children[0].lat || child.lon !== children[0].lon);
+
+      if (children.length > 0 && currentZoom < MAX_MAP_ZOOM && hasDistinctCoords) {
+        setSelectedNode(null);
+        setSelectedClusterDetail(null);
+        setBoundsFit({
+          points: children.map((child) => [child.lat, child.lon]),
+          minZoom: targetZoom,
+          maxZoom: MAX_MAP_ZOOM,
+          singlePointZoom: targetZoom,
+          animate: true,
+          key: `cluster_zoom_${node.id}_${Date.now()}`,
+        });
+        return;
+      }
+    }
+
     setSelectedNode(node);
 
     // Expand leaf clusters from KD-tree hierarchy
@@ -250,7 +275,7 @@ export const MapPage = () => {
         photos,
       });
     }
-  }, [addPhotoMode]);
+  }, [addPhotoMode, mapZoom]);
 
   const handleLocateMe = () => {
     if (!navigator.geolocation) {
