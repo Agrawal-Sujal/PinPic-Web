@@ -127,7 +127,7 @@ const getClusterPhotosUnion = async (cluster) => {
 };
 
 const recalculateOrDeleteClustersAfterPull = async (clusterIds) => {
-  const uniqueIds = Array.from(new Set((clusterIds || []).filter((id) => id != null)));
+  const uniqueIds = Array.from(new Set(Array.from(clusterIds || []).filter((id) => id != null)));
   for (const localClusterId of uniqueIds) {
     const cluster = await db.clusters.get(localClusterId);
     if (!cluster || cluster.isDeleted || cluster.syncStatus === 'PENDING') continue;
@@ -770,8 +770,10 @@ export const syncEngine = {
     const pullBatchSize = 100;
     let anyChangesApplied = false;
     let hasResetOnce = false;
-    // Lifted across pagination pages so cluster thumbnails arriving on later pages resolve
+    // Lifted across pagination pages so cluster thumbnails and cleanup resolve after all pages arrive
     const pendingClusterThumbnails = new Map();
+    const affectedLocalClusterIds = new Set();
+    let pullCompletedCleanly = false;
 
     while (true) {
       if (isStaleRun(runGeneration)) {
@@ -801,6 +803,7 @@ export const syncEngine = {
         await clearLocalDatabase();
         clearBlobUrlCache();
         pendingClusterThumbnails.clear();
+        affectedLocalClusterIds.clear();
         if (hasResetOnce) {
           console.error('[SyncEngine] Server requested reset twice in one sync cycle. Aborting pull.');
           break;
@@ -819,6 +822,9 @@ export const syncEngine = {
         }
         if (pullResponse?.hasMore && nextEmptyCursor > currentCursor) {
           continue;
+        }
+        if (!pullResponse?.hasMore) {
+          pullCompletedCleanly = true;
         }
         console.log('[SyncEngine] No new cloud deltas to pull.');
         break;
@@ -862,8 +868,6 @@ export const syncEngine = {
       }
 
       await db.transaction('rw', [db.photos, db.clusters, db.syncMetadata], async () => {
-        const affectedLocalClusterIds = new Set();
-
         // 1. Process Clusters
         for (const c of clusters) {
           const globalClusterId = normalizeNumericId(c.clusterId);
@@ -1111,11 +1115,6 @@ export const syncEngine = {
           pendingClusterThumbnails.delete(localClusterId);
         }
 
-        // 2c. Recalculate counts/visibility/thumbnail or delete empty clusters after pull
-        if (affectedLocalClusterIds.size > 0) {
-          await recalculateOrDeleteClustersAfterPull(affectedLocalClusterIds);
-        }
-
         // 3. Atomically persist cursor directly (throws on failure so transaction rolls back)
         const nextCursor = Number(pullResponse?.nextCursor ?? currentCursor);
         await db.syncMetadata.put({ key: 'sync_revision_cursor', value: nextCursor });
@@ -1128,8 +1127,16 @@ export const syncEngine = {
       }
 
       if (!pullResponse?.hasMore) {
+        pullCompletedCleanly = true;
         break;
       }
+    }
+
+    // Recalculate counts/visibility/thumbnail or delete empty clusters only after all pages complete
+    if (pullCompletedCleanly && !isStaleRun(runGeneration) && affectedLocalClusterIds.size > 0) {
+      await db.transaction('rw', [db.photos, db.clusters], async () => {
+        await recalculateOrDeleteClustersAfterPull(affectedLocalClusterIds);
+      });
     }
 
     if (anyChangesApplied) {
