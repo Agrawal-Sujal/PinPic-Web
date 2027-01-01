@@ -42,25 +42,45 @@ function appendThumbnailImage(container, thumbUrl) {
 }
 
 /**
+ * Matches Android MarkerIconFactory bucket sizing for merged clusters.
+ */
+function getClusterDiameter(count) {
+  if (count < 10) return 34;
+  if (count < 100) return 40;
+  if (count < 1000) return 46;
+  return 52;
+}
+
+/**
+ * Matches Android MarkerIconFactory.formatCount for merged clusters.
+ */
+function formatClusterCount(count) {
+  if (count < 10) return String(count);
+  if (count < 100) return `${Math.floor(count / 10) * 10}+`;
+  if (count < 1000) return `${Math.floor(count / 100) * 100}+`;
+  if (count < 1000000) return `${Math.floor(count / 1000)}K+`;
+  return `${Math.floor(count / 1000000)}M+`;
+}
+
+/**
  * Creates custom divIcon for Leaflet matching PinPic Android (MarkerIconFactory / PhotoMapMarker).
  *
  * Builds DOM nodes programmatically (no HTML string interpolation) and validates
  * image URL protocols to prevent XSS / CSS injection.
  *
  * Renders:
- * - When count > 1 (Aggregate Cluster): Teal outline with photo count badge.
- * - When count == 1 (Leaf Cluster): Coral pointer pin with photo thumbnail.
- * - When isDimmed == true: Fades out marker (25% opacity, grayscale) for active Collection filter mode.
+ * - When merged cluster (isCluster / count > 1): Solid #CC5500 circle with centered rounded count (matches Android MarkerIconFactory).
+ * - When leaf cluster (count == 1): Coral pointer pin with photo thumbnail.
+ * - When isDimmed == true: Fades out marker (22% opacity, grayscale) for active Collection filter mode.
  */
 function createClusterDivIcon(node, isSelected = false, isDimmed = false) {
   const count = node.count || 1;
-  const isCluster = count > 1;
+  const isCluster = Boolean(node.isCluster) || count > 1;
   const thumbUrl = node.thumbnailUrl;
 
   const root = document.createElement('div');
   root.style.position = 'relative';
   root.style.borderRadius = '9999px';
-  root.style.boxShadow = '0 4px 14px rgba(0,0,0,0.25)';
   root.style.cursor = 'pointer';
 
   if (isDimmed) {
@@ -73,41 +93,26 @@ function createClusterDivIcon(node, isSelected = false, isDimmed = false) {
   }
 
   if (isCluster) {
-    const badgeText = count > 99 ? '99+' : String(count);
+    const diameter = getClusterDiameter(count);
+    const label = formatClusterCount(count);
     root.className = 'custom-cluster-marker';
-    root.style.width = '48px';
-    root.style.height = '48px';
-    root.style.border = '3px solid #1D9E75';
-
-    if (!appendThumbnailImage(root, thumbUrl)) {
-      root.style.background = 'linear-gradient(135deg, #f56a41, #F0997B)';
-    }
-
-    const badge = document.createElement('div');
-    badge.textContent = badgeText;
-    badge.style.position = 'absolute';
-    badge.style.top = '-6px';
-    badge.style.right = '-6px';
-    badge.style.backgroundColor = '#f56a41';
-    badge.style.color = '#ffffff';
-    badge.style.fontSize = '11px';
-    badge.style.fontWeight = '800';
-    badge.style.minWidth = '20px';
-    badge.style.height = '20px';
-    badge.style.padding = '0 4px';
-    badge.style.borderRadius = '9999px';
-    badge.style.display = 'flex';
-    badge.style.alignItems = 'center';
-    badge.style.justifyContent = 'center';
-    badge.style.border = '2px solid #ffffff';
-    badge.style.boxShadow = '0 2px 6px rgba(0,0,0,0.25)';
-    root.appendChild(badge);
+    root.style.width = `${diameter}px`;
+    root.style.height = `${diameter}px`;
+    root.style.backgroundColor = '#CC5500';
+    root.style.color = '#ffffff';
+    root.style.display = 'flex';
+    root.style.alignItems = 'center';
+    root.style.justifyContent = 'center';
+    root.style.fontSize = `${(diameter * 0.32).toFixed(1)}px`;
+    root.style.fontWeight = '700';
+    root.style.lineHeight = '1';
+    root.textContent = label;
 
     return L.divIcon({
       className: 'pinpic-cluster-marker-wrapper',
       html: root,
-      iconSize: [48, 48],
-      iconAnchor: [24, 24],
+      iconSize: [diameter, diameter],
+      iconAnchor: [diameter / 2, diameter / 2],
     });
   }
 
@@ -117,6 +122,7 @@ function createClusterDivIcon(node, isSelected = false, isDimmed = false) {
   root.style.width = '44px';
   root.style.height = '44px';
   root.style.border = `3px solid ${borderColor}`;
+  root.style.boxShadow = '0 4px 14px rgba(0,0,0,0.25)';
 
   if (!appendThumbnailImage(root, thumbUrl)) {
     root.style.backgroundColor = '#f56a41';
