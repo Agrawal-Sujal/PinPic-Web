@@ -13,6 +13,8 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
+  Download,
+  Loader2,
 } from 'lucide-react';
 import { safeFormatDate } from '../../utils/dateUtils';
 
@@ -20,6 +22,7 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 5;
 const ZOOM_STEP = 0.5;
 const DOUBLE_CLICK_ZOOM = 2.5;
+const AUTO_HIDE_DELAY_MS = 1000;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
@@ -36,9 +39,14 @@ export const FullScreenImageViewer = ({
   onClose,
   onDelete,
   onEdit,
+  onDownload,
+  onVisibilityChange,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [showInfo, setShowInfo] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [isHoveringControls, setIsHoveringControls] = useState(false);
   const [scale, setScale] = useState(MIN_ZOOM);
   const [translate, setTranslate] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -52,6 +60,9 @@ export const FullScreenImageViewer = ({
   const pinchStartRef = useRef(null);
   const touchPanStartRef = useRef(null);
   const wheelTimeoutRef = useRef(null);
+  const hideTimerRef = useRef(null);
+  const clickToggleTimerRef = useRef(null);
+  const didDragRef = useRef(false);
 
   useEffect(() => {
     scaleRef.current = scale;
@@ -130,14 +141,57 @@ export const FullScreenImageViewer = ({
     [clampTranslate]
   );
 
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideControls = useCallback(() => {
+    clearHideTimer();
+    if (!isOpen || showInfo || isDownloading || isHoveringControls) return;
+    hideTimerRef.current = setTimeout(() => {
+      setControlsVisible(false);
+    }, AUTO_HIDE_DELAY_MS);
+  }, [clearHideTimer, isOpen, showInfo, isDownloading, isHoveringControls]);
+
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    scheduleHideControls();
+  }, [scheduleHideControls]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      clearHideTimer();
+      setIsHoveringControls(false);
+      setControlsVisible(true);
+      if (clickToggleTimerRef.current) {
+        clearTimeout(clickToggleTimerRef.current);
+        clickToggleTimerRef.current = null;
+      }
+      return;
+    }
+    if (showInfo || isDownloading || isHoveringControls) {
+      clearHideTimer();
+      setControlsVisible(true);
+    } else if (controlsVisible) {
+      scheduleHideControls();
+    }
+    return clearHideTimer;
+  }, [isOpen, showInfo, isDownloading, isHoveringControls, controlsVisible, clearHideTimer, scheduleHideControls]);
+
   useEffect(() => {
     setCurrentIndex(initialIndex);
   }, [initialIndex, isOpen]);
 
-  // Reset zoom when switching photos or closing/opening
+  // Reset zoom and reveal controls when switching photos or closing/opening
   useEffect(() => {
     resetZoom();
-  }, [currentIndex, isOpen, resetZoom]);
+    if (isOpen) {
+      revealControls();
+    }
+  }, [currentIndex, isOpen, resetZoom, revealControls]);
 
   // Non-passive wheel listener for smooth cursor-anchored zoom
   useEffect(() => {
@@ -169,6 +223,7 @@ export const FullScreenImageViewer = ({
     if (!isOpen) return;
 
     const handleKeyDown = (e) => {
+      revealControls();
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowLeft' && currentIndex > 0) setCurrentIndex(prev => prev - 1);
       if (e.key === 'ArrowRight' && currentIndex < photos.length - 1) setCurrentIndex(prev => prev + 1);
@@ -190,9 +245,34 @@ export const FullScreenImageViewer = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, currentIndex, photos.length, onClose, applyZoomAtPoint, resetZoom]);
+  }, [isOpen, currentIndex, photos.length, onClose, applyZoomAtPoint, resetZoom, revealControls]);
+
+  const handleImageClick = () => {
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
+    if (clickToggleTimerRef.current) {
+      clearTimeout(clickToggleTimerRef.current);
+      clickToggleTimerRef.current = null;
+    }
+    clickToggleTimerRef.current = setTimeout(() => {
+      clickToggleTimerRef.current = null;
+      setControlsVisible((prev) => {
+        const next = !prev;
+        if (next) scheduleHideControls();
+        else clearHideTimer();
+        return next;
+      });
+    }, 220);
+  };
 
   const handleDoubleClick = (e) => {
+    if (clickToggleTimerRef.current) {
+      clearTimeout(clickToggleTimerRef.current);
+      clickToggleTimerRef.current = null;
+    }
+    revealControls();
     setIsInteracting(false);
     if (scaleRef.current > MIN_ZOOM + 0.01) {
       resetZoom();
@@ -202,6 +282,7 @@ export const FullScreenImageViewer = ({
   };
 
   const handleMouseDown = (e) => {
+    didDragRef.current = false;
     if (e.button !== 0 || scaleRef.current <= MIN_ZOOM + 0.01) return;
     e.preventDefault();
     setIsDragging(true);
@@ -213,12 +294,14 @@ export const FullScreenImageViewer = ({
   };
 
   const handleMouseMove = (e) => {
-    if (!isDragging || !dragStartRef.current) return;
-    const nextTranslate = {
-      x: e.clientX - dragStartRef.current.x,
-      y: e.clientY - dragStartRef.current.y,
-    };
-    setTranslate(clampTranslate(nextTranslate, scaleRef.current));
+    if (isDragging && dragStartRef.current) {
+      didDragRef.current = true;
+      const nextTranslate = {
+        x: e.clientX - dragStartRef.current.x,
+        y: e.clientY - dragStartRef.current.y,
+      };
+      setTranslate(clampTranslate(nextTranslate, scaleRef.current));
+    }
   };
 
   const handleMouseUp = () => {
@@ -313,58 +396,47 @@ export const FullScreenImageViewer = ({
       : null);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md animate-in fade-in duration-200">
+    <div
+      onMouseMove={revealControls}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md animate-in fade-in duration-200"
+    >
       {/* Top Controls Bar */}
-      <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between p-4 bg-gradient-to-b from-black/70 to-transparent text-white">
-        <button
-          onClick={onClose}
-          className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors backdrop-blur-sm"
-          aria-label="Close"
-        >
-          <X className="w-5 h-5" />
-        </button>
+      <div
+        onMouseEnter={() => setIsHoveringControls(true)}
+        onMouseLeave={() => setIsHoveringControls(false)}
+        className={`absolute top-0 left-0 right-0 z-10 flex items-center justify-between gap-3 p-4 bg-gradient-to-b from-black/70 to-transparent text-white transition-opacity duration-300 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            onClick={onClose}
+            className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors backdrop-blur-sm flex-shrink-0"
+            aria-label="Close"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          {currentPhoto.name && (
+            <span className="text-sm font-medium truncate text-white/90 hidden sm:inline">
+              {currentPhoto.name}
+            </span>
+          )}
+        </div>
 
-        <div className="text-sm font-semibold tracking-wide">
+        <div className="text-sm font-semibold tracking-wide flex-shrink-0">
           {currentIndex + 1} / {photos.length}
         </div>
 
-        <div className="flex items-center gap-2">
-          {onEdit && (
-            <button
-              onClick={() => onEdit(currentPhoto)}
-              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors backdrop-blur-sm"
-              aria-label="Edit Photo"
-              title="Edit Photo"
-            >
-              <Pencil className="w-5 h-5" />
-            </button>
-          )}
-          <button
-            onClick={() => setShowInfo(!showInfo)}
-            className={`p-2.5 rounded-full transition-colors backdrop-blur-sm ${
-              showInfo ? 'bg-pinpic-coral text-white' : 'bg-white/10 hover:bg-white/20'
-            }`}
-            aria-label="Photo Information"
-          >
-            <Info className="w-5 h-5" />
-          </button>
-          {onDelete && (
-            <button
-              onClick={() => {
-                if (window.confirm('Are you sure you want to delete this photo?')) {
-                  onDelete(currentPhoto.photoId || currentPhoto.id);
-                  if (photos.length <= 1) {
-                    onClose();
-                  } else if (currentIndex >= photos.length - 1) {
-                    setCurrentIndex(prev => Math.max(0, prev - 1));
-                  }
-                }
-              }}
-              className="p-2.5 rounded-full bg-red-500/80 hover:bg-red-600 transition-colors text-white backdrop-blur-sm"
-              aria-label="Delete Photo"
-            >
-              <Trash2 className="w-5 h-5" />
-            </button>
+        <div className="flex items-center justify-end gap-2 min-w-[2.75rem]">
+          {currentPhoto.visibility && (
+            <span className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-full bg-white/10 backdrop-blur-sm font-medium border border-white/10">
+              {currentPhoto.visibility === 'PUBLIC' ? (
+                <Globe className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              <span className="hidden sm:inline">{currentPhoto.visibility}</span>
+            </span>
           )}
         </div>
       </div>
@@ -393,6 +465,7 @@ export const FullScreenImageViewer = ({
           src={imageUrl}
           alt={currentPhoto.name || 'Photo'}
           draggable={false}
+          onClick={handleImageClick}
           onDoubleClick={handleDoubleClick}
           style={{
             transform: `translate3d(${translate.x}px, ${translate.y}px, 0) scale(${scale})`,
@@ -407,7 +480,11 @@ export const FullScreenImageViewer = ({
         {currentIndex > 0 && (
           <button
             onClick={() => setCurrentIndex(prev => prev - 1)}
-            className="absolute left-4 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-white/15 hover:bg-white/30 text-white backdrop-blur-md transition-transform active:scale-95"
+            onMouseEnter={() => setIsHoveringControls(true)}
+            onMouseLeave={() => setIsHoveringControls(false)}
+            className={`absolute left-4 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-white/15 hover:bg-white/30 text-white backdrop-blur-md transition-all active:scale-95 duration-300 ${
+              controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
             aria-label="Previous Photo"
           >
             <ChevronLeft className="w-6 h-6" />
@@ -418,7 +495,11 @@ export const FullScreenImageViewer = ({
         {currentIndex < photos.length - 1 && (
           <button
             onClick={() => setCurrentIndex(prev => prev + 1)}
-            className="absolute right-4 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-white/15 hover:bg-white/30 text-white backdrop-blur-md transition-transform active:scale-95"
+            onMouseEnter={() => setIsHoveringControls(true)}
+            onMouseLeave={() => setIsHoveringControls(false)}
+            className={`absolute right-4 top-1/2 -translate-y-1/2 z-10 p-3 rounded-full bg-white/15 hover:bg-white/30 text-white backdrop-blur-md transition-all active:scale-95 duration-300 ${
+              controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
             aria-label="Next Photo"
           >
             <ChevronRight className="w-6 h-6" />
@@ -426,50 +507,9 @@ export const FullScreenImageViewer = ({
         )}
       </div>
 
-      {/* Zoom Controls Pill */}
-      {!showInfo && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 px-2 py-1.5 rounded-full bg-black/60 backdrop-blur-xl border border-white/15 text-white shadow-xl">
-          <button
-            onClick={() => {
-              setIsInteracting(false);
-              applyZoomAtPoint(scaleRef.current - ZOOM_STEP);
-            }}
-            disabled={scale <= MIN_ZOOM + 0.01}
-            className="p-2 rounded-full hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
-            aria-label="Zoom Out"
-            title="Zoom Out (-)"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={resetZoom}
-            className="min-w-[3.5rem] px-2 py-1 rounded-full text-xs font-semibold tabular-nums hover:bg-white/15 transition-colors flex items-center justify-center gap-1"
-            aria-label="Reset Zoom"
-            title="Reset Zoom (0)"
-          >
-            <span>{Math.round(scale * 100)}%</span>
-            {scale > MIN_ZOOM + 0.01 && <RotateCcw className="w-3 h-3 opacity-80" />}
-          </button>
-
-          <button
-            onClick={() => {
-              setIsInteracting(false);
-              applyZoomAtPoint(scaleRef.current + ZOOM_STEP);
-            }}
-            disabled={scale >= MAX_ZOOM - 0.01}
-            className="p-2 rounded-full hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent transition-colors"
-            aria-label="Zoom In"
-            title="Zoom In (+)"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
       {/* Info Overlay Panel */}
       {showInfo && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-full max-w-md mx-4 p-5 rounded-2xl bg-black/80 backdrop-blur-xl border border-white/15 text-white shadow-2xl animate-in slide-in-from-bottom-5">
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-10 w-[calc(100%-2rem)] max-w-md p-5 rounded-2xl bg-black/80 backdrop-blur-xl border border-white/15 text-white shadow-2xl animate-in slide-in-from-bottom-5">
           <div className="flex items-center justify-between mb-3 border-b border-white/10 pb-2">
             <h3 className="font-bold text-base truncate pr-2">{currentPhoto.name || 'Photo Info'}</h3>
             {currentPhoto.visibility && (
@@ -515,6 +555,139 @@ export const FullScreenImageViewer = ({
           </div>
         </div>
       )}
+
+      {/* Bottom Floating Actions & Zoom Controls Pill */}
+      <div
+        onMouseEnter={() => setIsHoveringControls(true)}
+        onMouseLeave={() => setIsHoveringControls(false)}
+        className={`absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 px-2 py-1.5 max-w-[calc(100vw-1.5rem)] overflow-x-auto rounded-full bg-black/65 backdrop-blur-xl border border-white/15 text-white shadow-2xl transition-opacity duration-300 ${
+          controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        {onEdit && (
+          <button
+            onClick={() => onEdit(currentPhoto)}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-full hover:bg-white/15 transition-colors text-xs font-medium flex-shrink-0"
+            aria-label="Edit Photo"
+            title="Edit Photo"
+          >
+            <Pencil className="w-4 h-4" />
+            <span className="hidden sm:inline">Edit</span>
+          </button>
+        )}
+
+        {onVisibilityChange && (
+          <button
+            onClick={() => onVisibilityChange(currentPhoto)}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-full hover:bg-white/15 transition-colors text-xs font-medium flex-shrink-0"
+            aria-label="Change Visibility"
+            title="Change Visibility"
+          >
+            {currentPhoto.visibility === 'PUBLIC' ? (
+              <Globe className="w-4 h-4 text-emerald-400" />
+            ) : (
+              <Lock className="w-4 h-4 text-amber-400" />
+            )}
+            <span className="hidden sm:inline">Visibility</span>
+          </button>
+        )}
+
+        {onDownload && (
+          <button
+            onClick={async () => {
+              if (isDownloading) return;
+              try {
+                setIsDownloading(true);
+                await onDownload(currentPhoto);
+              } finally {
+                setIsDownloading(false);
+              }
+            }}
+            disabled={isDownloading}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-full hover:bg-white/15 disabled:opacity-60 transition-colors text-xs font-medium flex-shrink-0"
+            aria-label="Download Photo"
+            title="Download Photo"
+          >
+            {isDownloading ? (
+              <Loader2 className="w-4 h-4 animate-spin text-pinpic-coral" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span className="hidden sm:inline">Download</span>
+          </button>
+        )}
+
+        <button
+          onClick={() => setShowInfo(!showInfo)}
+          className={`flex items-center gap-1.5 px-2.5 py-2 rounded-full transition-colors text-xs font-medium flex-shrink-0 ${
+            showInfo ? 'bg-pinpic-coral text-white' : 'hover:bg-white/15'
+          }`}
+          aria-label="Photo Information"
+          title="Photo Information"
+        >
+          <Info className="w-4 h-4" />
+          <span className="hidden sm:inline">Info</span>
+        </button>
+
+        {onDelete && (
+          <button
+            onClick={() => {
+              if (window.confirm('Are you sure you want to delete this photo?')) {
+                onDelete(currentPhoto.photoId || currentPhoto.id);
+                if (photos.length <= 1) {
+                  onClose();
+                } else if (currentIndex >= photos.length - 1) {
+                  setCurrentIndex(prev => Math.max(0, prev - 1));
+                }
+              }
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-full hover:bg-red-500/80 text-red-300 hover:text-white transition-colors text-xs font-medium flex-shrink-0"
+            aria-label="Delete Photo"
+            title="Delete Photo"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span className="hidden sm:inline">Delete</span>
+          </button>
+        )}
+
+        <div className="h-5 w-px bg-white/20 mx-1 flex-shrink-0" />
+
+        <button
+          onClick={() => {
+            setIsInteracting(false);
+            applyZoomAtPoint(scaleRef.current - ZOOM_STEP);
+          }}
+          disabled={scale <= MIN_ZOOM + 0.01}
+          className="p-2 rounded-full hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent transition-colors flex-shrink-0"
+          aria-label="Zoom Out"
+          title="Zoom Out (-)"
+        >
+          <ZoomOut className="w-4 h-4" />
+        </button>
+
+        <button
+          onClick={resetZoom}
+          className="min-w-[3.25rem] px-1.5 py-1 rounded-full text-xs font-semibold tabular-nums hover:bg-white/15 transition-colors flex items-center justify-center gap-1 flex-shrink-0"
+          aria-label="Reset Zoom"
+          title="Reset Zoom (0)"
+        >
+          <span>{Math.round(scale * 100)}%</span>
+          {scale > MIN_ZOOM + 0.01 && <RotateCcw className="w-3 h-3 opacity-80" />}
+        </button>
+
+        <button
+          onClick={() => {
+            setIsInteracting(false);
+            applyZoomAtPoint(scaleRef.current + ZOOM_STEP);
+          }}
+          disabled={scale >= MAX_ZOOM - 0.01}
+          className="p-2 rounded-full hover:bg-white/15 disabled:opacity-40 disabled:hover:bg-transparent transition-colors flex-shrink-0"
+          aria-label="Zoom In"
+          title="Zoom In (+)"
+        >
+          <ZoomIn className="w-4 h-4" />
+        </button>
+      </div>
     </div>
   );
 };

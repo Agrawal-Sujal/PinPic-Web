@@ -35,6 +35,7 @@ export const GalleryPage = () => {
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [isVisibilityModalOpen, setIsVisibilityModalOpen] = useState(false);
+  const [visibilityTargetPhoto, setVisibilityTargetPhoto] = useState(null);
   const [editingPhoto, setEditingPhoto] = useState(null);
 
   // Multi-photo import progress state matching Android ImportProgressDialog
@@ -158,16 +159,38 @@ export const GalleryPage = () => {
   };
 
   const handleApplyVisibility = async (newVisibility) => {
+    const targetIds = visibilityTargetPhoto
+      ? [visibilityTargetPhoto.photoId || visibilityTargetPhoto.id]
+      : Array.from(selectedIds);
+    if (targetIds.length === 0) return;
+
     try {
-      await localPhotoRepository.updatePhotosVisibility(Array.from(selectedIds), newVisibility);
+      await localPhotoRepository.updatePhotosVisibility(targetIds, newVisibility);
       showToast(`Updated visibility to ${newVisibility}`, 'success');
       setIsVisibilityModalOpen(false);
+      setVisibilityTargetPhoto(null);
       setSelectedIds(new Set());
       setIsSelectionMode(false);
       fetchPhotos();
     } catch (err) {
       console.error('Visibility update error:', err);
       showToast('Failed to update visibility', 'error');
+    }
+  };
+
+  const handleDownloadSinglePhoto = async (photo) => {
+    const photoId = photo?.photoId || photo?.id;
+    if (!photoId) return;
+    try {
+      const result = await downloadSelectedPhotos([photoId]);
+      if (result.downloadedCount === 0) {
+        showToast('Could not download photo. Please check your connection.', 'error');
+      } else {
+        showToast('Photo downloaded', 'success');
+      }
+    } catch (err) {
+      console.error('Download error:', err);
+      showToast('Failed to download photo', 'error');
     }
   };
 
@@ -435,8 +458,12 @@ export const GalleryPage = () => {
       {/* Visibility Modal */}
       <ChangeVisibilityModal
         isOpen={isVisibilityModalOpen}
-        selectedCount={selectedIds.size}
-        onClose={() => setIsVisibilityModalOpen(false)}
+        selectedCount={visibilityTargetPhoto ? 1 : selectedIds.size}
+        initialVisibility={visibilityTargetPhoto?.visibility || 'PUBLIC'}
+        onClose={() => {
+          setIsVisibilityModalOpen(false);
+          setVisibilityTargetPhoto(null);
+        }}
         onApply={handleApplyVisibility}
       />
 
@@ -454,6 +481,11 @@ export const GalleryPage = () => {
         isOpen={viewerOpen}
         onClose={() => setViewerOpen(false)}
         onEdit={(photo) => setEditingPhoto(photo)}
+        onDownload={handleDownloadSinglePhoto}
+        onVisibilityChange={(photo) => {
+          setVisibilityTargetPhoto(photo);
+          setIsVisibilityModalOpen(true);
+        }}
         onDelete={async (photoId) => {
           try {
             await localPhotoRepository.deletePhotos([photoId]);
