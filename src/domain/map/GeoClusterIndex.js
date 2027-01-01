@@ -100,18 +100,28 @@ export class GeoClusterIndex {
    * Inserts a new cluster point incrementally into all zoom layers using KDTree.insert.
    */
   addPoint(point) {
-    const id = this.nextIdCounter++;
     const count =
-      point.photoCount > 0 ? point.photoCount : point.photos?.length > 0 ? point.photos.length : 1;
+      point.photoCount > 0 ? point.photoCount : point.photos?.length > 0 ? point.photos.length : 0;
+    if (count <= 0) return;
 
-    const lat = point.location?.latitude ?? point.lat ?? 0;
-    const lon = point.location?.longitude ?? point.lon ?? point.lng ?? 0;
+    const id = this.nextIdCounter++;
+    const lat = point.location?.latitude ?? point.lat;
+    const lon = point.location?.longitude ?? point.lon ?? point.lng;
+    if (lat == null || lon == null || isNaN(lat) || isNaN(lon)) return;
+
     const thumb =
       point.thumbnail?.photoUrl ||
       point.thumbnailUrl ||
+      point.photos?.[0]?.displayThumbnailUrl ||
       point.photos?.[0]?.photoUrl ||
-      point.photos?.[0]?.url ||
       null;
+
+    const canonicalClusterId =
+      point.globalClusterId != null
+        ? `global:${point.globalClusterId}`
+        : point.localClusterId != null
+          ? `local:${point.localClusterId}`
+          : String(point.clusterId ?? id);
 
     const leaf = new ClusterNode({
       id,
@@ -119,7 +129,7 @@ export class GeoClusterIndex {
       lon,
       count,
       zoom: this.maxZoom + 1,
-      pointId: String(point.localClusterId || point.clusterId || id),
+      pointId: canonicalClusterId,
       childIds: null,
       thumbnailUrl: thumb,
       originalCluster: point,
@@ -177,20 +187,29 @@ export class GeoClusterIndex {
         if (lat == null || lon == null || isNaN(lat) || isNaN(lon)) return null;
 
         const count =
-          p.photoCount > 0 ? p.photoCount : p.photos?.length > 0 ? p.photos.length : 1;
+          p.photoCount > 0 ? p.photoCount : p.photos?.length > 0 ? p.photos.length : 0;
+        if (count <= 0) return null;
+
         const thumb =
           p.thumbnail?.photoUrl ||
           p.thumbnailUrl ||
+          p.photos?.[0]?.displayThumbnailUrl ||
           p.photos?.[0]?.photoUrl ||
-          p.photos?.[0]?.url ||
           null;
+
+        const canonicalClusterId =
+          p.globalClusterId != null
+            ? `global:${p.globalClusterId}`
+            : p.localClusterId != null
+              ? `local:${p.localClusterId}`
+              : String(p.clusterId ?? Math.random());
 
         return {
           id: nextId(),
           x: GeoClusterIndex.lngX(lon),
           y: GeoClusterIndex.latY(lat),
           count,
-          pointId: String(p.localClusterId || p.clusterId || p.globalClusterId || Math.random()),
+          pointId: canonicalClusterId,
           childIds: null,
           zoom: maxZoom + 1,
           thumbnailUrl: thumb,

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
+import { localPhotoRepository } from '../../data/localPhotoRepository';
 import TripStoryLayout from './TripStoryLayout';
 import VisitStoryLayout from './VisitStoryLayout';
 import EventStoryLayout from './EventStoryLayout';
@@ -34,10 +35,16 @@ export const StoryPage = () => {
 
   useEffect(() => {
     fetchCollection();
-    const unsubscribe = localCollectionRepository.subscribe(() => {
+    const unsubCollections = localCollectionRepository.subscribe(() => {
       fetchCollection();
     });
-    return unsubscribe;
+    const unsubPhotos = localPhotoRepository.subscribe(() => {
+      fetchCollection();
+    });
+    return () => {
+      unsubCollections();
+      unsubPhotos();
+    };
   }, [fetchCollection]);
 
   if (loading) {

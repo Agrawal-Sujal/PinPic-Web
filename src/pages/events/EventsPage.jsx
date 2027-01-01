@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { safeFormatDate } from '../../utils/dateUtils';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
+import { localPhotoRepository } from '../../data/localPhotoRepository';
 import CreateCollectionModal from '../../components/events/CreateCollectionModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 
@@ -36,10 +37,16 @@ export const EventsPage = () => {
 
   useEffect(() => {
     fetchCollections();
-    const unsubscribe = localCollectionRepository.subscribe(() => {
+    const unsubCollections = localCollectionRepository.subscribe(() => {
       fetchCollections();
     });
-    return unsubscribe;
+    const unsubPhotos = localPhotoRepository.subscribe(() => {
+      fetchCollections();
+    });
+    return () => {
+      unsubCollections();
+      unsubPhotos();
+    };
   }, [fetchCollections]);
 
   return (

@@ -17,7 +17,7 @@ const blobUrlCache = new Map();
  * Revokes an existing object URL from memory and removes it from the cache
  */
 export const revokeBlobUrl = (key) => {
-  if (!key) return;
+  if (key == null || key === '') return;
   const k = String(key);
   [k, `prev:${k}`, `thumb:${k}`].forEach((cacheKey) => {
     const url = blobUrlCache.get(cacheKey);
@@ -234,7 +234,7 @@ export const resolvePhotosByIds = async (photoIds = [], { includeDeleted = false
   return Array.from(matched.values());
 };
 
-const formatPhotoRecord = (p) => ({
+export const formatPhotoRecord = (p) => ({
   ...p,
   name: p.photoName || p.name || 'Photo',
   photoId: p.globalPhotoId != null ? p.globalPhotoId : `${LOCAL_ID_PREFIX}${p.localPhotoId}`,
@@ -265,8 +265,8 @@ export const localPhotoRepository = {
   getAllPhotos: async (userId = null) => {
     let photos = await db.photos.toArray();
     photos = photos.filter((p) => !p.isDeleted);
-    if (userId) {
-      photos = photos.filter((p) => p.userId === userId);
+    if (userId != null && userId !== '') {
+      photos = photos.filter((p) => String(p.userId) === String(userId));
     }
     photos.sort((a, b) => new Date(b.takenAt || 0) - new Date(a.takenAt || 0));
     return photos.map(formatPhotoRecord);
@@ -275,10 +275,9 @@ export const localPhotoRepository = {
   /**
    * Retrieve a single photo by localPhotoId
    */
-  getPhotoById: async (localPhotoId) => {
-    const photo = await db.photos.get(Number(localPhotoId));
-    if (!photo || photo.isDeleted) return null;
-    return formatPhotoRecord(photo);
+  getPhotoById: async (photoId) => {
+    const matches = await resolvePhotosByIds(photoId != null ? [photoId] : []);
+    return matches.length > 0 ? formatPhotoRecord(matches[0]) : null;
   },
 
   /**
@@ -315,11 +314,16 @@ export const localPhotoRepository = {
 
     const activeClusters = await Promise.all(
       clusters.map(async (c) => {
-        let allClusterPhotos = await db.photos.where('clusterId').equals(c.localClusterId).toArray();
-        if (allClusterPhotos.length === 0 && c.globalClusterId) {
-          allClusterPhotos = await db.photos.where('globalClusterId').equals(c.globalClusterId).toArray();
+        const byLocalId = new Map();
+        const localRows = await db.photos.where('clusterId').equals(c.localClusterId).toArray();
+        localRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
+        if (c.globalClusterId != null) {
+          const gStr = String(c.globalClusterId);
+          const gKeys = /^\d+$/.test(gStr) ? [Number(gStr), gStr] : [gStr];
+          const globalRows = await db.photos.where('globalClusterId').anyOf(gKeys).toArray();
+          globalRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
         }
-        const clusterPhotos = allClusterPhotos.filter((p) => !p.isDeleted);
+        const clusterPhotos = Array.from(byLocalId.values()).filter((p) => !p.isDeleted);
 
         // Do not render empty clusters (all photos deleted)
         if (clusterPhotos.length === 0) return null;
@@ -540,7 +544,6 @@ export const localPhotoRepository = {
                 latitude,
                 longitude,
                 locationName: 'Unknown Location',
-                isEdited: false,
               }
             : null;
 
@@ -946,15 +949,23 @@ export const localPhotoRepository = {
         );
       }
 
-      // Cleanup affected clusters
+      // Cleanup affected clusters (union local + globalClusterId links)
       for (const clusterId of affectedClusterIds) {
-        const allPhotosInCluster = await db.photos.where('clusterId').equals(clusterId).toArray();
-        const remainingPhotos = allPhotosInCluster.filter((p) => !p.isDeleted);
         const cluster = await db.clusters.get(clusterId);
         if (!cluster) continue;
+        const byLocalId = new Map();
+        const localRows = await db.photos.where('clusterId').equals(clusterId).toArray();
+        localRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
+        if (cluster.globalClusterId != null) {
+          const gStr = String(cluster.globalClusterId);
+          const gKeys = /^\d+$/.test(gStr) ? [Number(gStr), gStr] : [gStr];
+          const globalRows = await db.photos.where('globalClusterId').anyOf(gKeys).toArray();
+          globalRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
+        }
+        const remainingPhotos = Array.from(byLocalId.values()).filter((p) => !p.isDeleted);
 
         if (remainingPhotos.length === 0) {
-          if (cluster.globalClusterId) {
+          if (cluster.globalClusterId != null) {
             await db.clusters.update(
               clusterId,
               withPendingVersion(cluster, { isDeleted: true })
@@ -964,10 +975,11 @@ export const localPhotoRepository = {
             await db.clusters.delete(clusterId);
           }
         } else {
-          // Recalculate cluster stats with remaining active photos
+          // Recalculate cluster stats with remaining active photos and keep valid thumbnail
           const publicCount = remainingPhotos.filter((p) => p.visibility === 'PUBLIC').length;
           const privateCount = remainingPhotos.filter((p) => p.visibility === 'PRIVATE').length;
           const calculatedVisibility = publicCount > 0 ? 'PUBLIC' : 'PRIVATE';
+          const thumbExists = remainingPhotos.some((p) => p.localPhotoId === cluster.thumbnailId);
 
           await db.clusters.update(
             clusterId,
@@ -976,7 +988,7 @@ export const localPhotoRepository = {
               publicPhotoCount: publicCount,
               privatePhotoCount: privateCount,
               visibility: calculatedVisibility,
-              thumbnailId: remainingPhotos[0].localPhotoId,
+              thumbnailId: thumbExists ? cluster.thumbnailId : remainingPhotos[0].localPhotoId,
             })
           );
         }
