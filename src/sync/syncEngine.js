@@ -685,12 +685,15 @@ export const syncEngine = {
     }
 
     // Stage 4: Clusters delete (only empty clusters should ever be deleted)
+    const skippedClusterDeleteIds = new Set();
     while (!isCancelledOrLoggedOut()) {
       const pendingClusters = await db.clusters
         .where('syncStatus')
         .equals('PENDING')
         .toArray();
-      const batch = pendingClusters.filter((c) => Boolean(c.isDeleted)).slice(0, BATCH_SIZE);
+      const batch = pendingClusters
+        .filter((c) => Boolean(c.isDeleted) && !skippedClusterDeleteIds.has(c.localClusterId))
+        .slice(0, BATCH_SIZE);
       if (batch.length === 0) break;
 
       const snapshot = new Map();
@@ -706,6 +709,7 @@ export const syncEngine = {
             photoCount: activePhotos.length,
             syncStatus: 'PENDING',
           });
+          skippedClusterDeleteIds.add(localId);
           continue;
         }
         if (cluster.globalClusterId == null) {
@@ -732,8 +736,11 @@ export const syncEngine = {
       for (const r of pushRes?.rejectedClusters || []) {
         console.warn('[SyncEngine] Server rejected cluster delete:', r);
         const numId = Number(r?.localId);
-        if (!Number.isNaN(numId)) rejectedIds.add(numId);
-        hadFailures = true;
+        if (!Number.isNaN(numId) && r?.reason !== 'CLUSTER_DELETED' && r?.reason !== 'CLUSTER_NOT_FOUND') {
+          rejectedIds.add(numId);
+          skippedClusterDeleteIds.add(numId);
+          hadFailures = true;
+        }
       }
       await reconcileBatch(db.clusters, snapshot, {
         isDelete: true,
