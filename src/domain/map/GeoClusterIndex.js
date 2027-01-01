@@ -27,7 +27,7 @@ export class ClusterNode {
   }
 
   get isCluster() {
-    return this.pointId == null || this.count > 1;
+    return this.pointId == null;
   }
 
   get isMergedCluster() {
