@@ -16,6 +16,7 @@ import ClusterRadiusControl from '../../components/map/ClusterRadiusControl';
 import MapZoomControls from '../../components/map/MapZoomControls';
 import SelectedPhotoCard from '../../components/map/SelectedPhotoCard';
 import SelectedClusterSheet from '../../components/map/SelectedClusterSheet';
+import AddToClusterModal from '../../components/map/AddToClusterModal';
 import AddPhotoBottomSheet from '../../components/map/AddPhotoBottomSheet';
 import DatePickerModal from '../../components/map/DatePickerModal';
 import TimePickerModal from '../../components/map/TimePickerModal';
@@ -81,6 +82,8 @@ export const MapPage = () => {
   const [fullScreenIndex, setFullScreenIndex] = useState(0);
   const [editingPhoto, setEditingPhoto] = useState(null);
   const [visibilityTargetPhoto, setVisibilityTargetPhoto] = useState(null);
+  const [visibilityTargetIds, setVisibilityTargetIds] = useState([]);
+  const [isAddToClusterOpen, setIsAddToClusterOpen] = useState(false);
 
   const { isSyncing, triggerSync } = useSyncStatus();
   const { clusterRadius, ensureLoadedRadius, changeClusterRadius } = useClusterRadius();
@@ -282,29 +285,32 @@ export const MapPage = () => {
       });
     }
 
-    if (node.isCluster || photos.length > 1) {
+    if (photos.length > 0) {
+      const leafCluster = !node.isMergedCluster
+        ? node.originalCluster || leaves[0]?.originalCluster || null
+        : leaves.length === 1
+          ? leaves[0]?.originalCluster || null
+          : null;
+      const isSingleLeafCluster = Boolean(leafCluster?.localClusterId);
+
       setSelectedNode(node);
       setSelectedClusterDetail({
-        clusterId: node.pointId || String(node.id),
+        clusterId: leafCluster?.clusterId || node.pointId || String(node.id),
+        localClusterId: isSingleLeafCluster ? leafCluster.localClusterId : null,
+        isMergedCluster: !isSingleLeafCluster,
         photoCount: photos.length || node.count,
-        location: { latitude: node.lat, longitude: node.lon },
-        photos,
+        location: leafCluster?.location || { latitude: node.lat, longitude: node.lon },
+        thumbnail: leafCluster?.thumbnail || null,
+        photos: photos.map((p) => ({
+          ...p,
+          photoId: p.photoId || p.id || node.pointId || String(node.id),
+          name: p.name || p.photoName || 'Pinned Memory',
+          photoUrl: p.photoUrl || p.url || p.previewUrl || node.thumbnailUrl,
+          location: p.location || leafCluster?.location || { latitude: node.lat, longitude: node.lon },
+          takenAt: p.takenAt || null,
+          visibility: p.visibility || leafCluster?.visibility || 'PRIVATE',
+        })),
       });
-    } else if (photos.length === 1) {
-      const singlePhoto = photos[0];
-      const normalizedPhoto = {
-        ...singlePhoto,
-        photoId: singlePhoto.photoId || singlePhoto.id || node.pointId || String(node.id),
-        name: singlePhoto.name || singlePhoto.photoName || 'Pinned Memory',
-        photoUrl: singlePhoto.photoUrl || singlePhoto.url || singlePhoto.previewUrl || node.thumbnailUrl,
-        location: singlePhoto.location || { latitude: node.lat, longitude: node.lon },
-        takenAt: singlePhoto.takenAt || null,
-        visibility: singlePhoto.visibility || node.originalCluster?.visibility || 'PRIVATE',
-      };
-      setSelectedNode(null);
-      setSelectedClusterDetail(null);
-      setFullScreenPhotos([normalizedPhoto]);
-      setFullScreenIndex(0);
     }
   }, [addPhotoMode, mapZoom]);
 
@@ -544,23 +550,6 @@ export const MapPage = () => {
         takenAt: selectedTripPhoto.takenAt,
         visibility: selectedTripPhoto.visibility || 'PUBLIC',
       }
-    : selectedNode && !selectedNode.isCluster && selectedNode.count === 1
-    ? (() => {
-        const singlePhoto = selectedNode.originalCluster?.photos?.[0];
-        if (!singlePhoto) return null;
-        return {
-          ...singlePhoto,
-          photoId: singlePhoto.photoId,
-          name: singlePhoto.name || singlePhoto.photoName || 'Pinned Memory',
-          photoUrl: singlePhoto.photoUrl || singlePhoto.displayPreviewUrl || selectedNode.thumbnailUrl,
-          location: singlePhoto.location || {
-            latitude: selectedNode.lat,
-            longitude: selectedNode.lon,
-          },
-          takenAt: singlePhoto.takenAt || null,
-          visibility: singlePhoto.visibility || selectedNode.originalCluster?.visibility || 'PUBLIC',
-        };
-      })()
     : null;
 
   return (
@@ -878,11 +867,14 @@ export const MapPage = () => {
         />
       )}
 
-      {/* Selected Aggregate Cluster Bottom Sheet */}
+      {/* Selected Aggregate / Leaf Cluster Mini Gallery Sheet */}
       {addPhotoMode === 'NONE' && !activeTrip && (
         <SelectedClusterSheet
           cluster={selectedClusterDetail}
-          onClose={() => setSelectedClusterDetail(null)}
+          onClose={() => {
+            setSelectedClusterDetail(null);
+            setSelectedNode(null);
+          }}
           onSelectPhoto={(photo) => {
             setFullScreenPhotos(selectedClusterDetail.photos);
             const idx = selectedClusterDetail.photos.findIndex(
@@ -890,8 +882,161 @@ export const MapPage = () => {
             );
             setFullScreenIndex(Math.max(0, idx));
           }}
+          onAddClick={() => setIsAddToClusterOpen(true)}
+          onEditPhoto={(photo) => setEditingPhoto(photo)}
+          onChangeVisibility={(targetPhotos) => {
+            const ids = (targetPhotos || []).map((p) => p.photoId || p.id).filter(Boolean);
+            if (ids.length === 0) return;
+            setVisibilityTargetPhoto(targetPhotos.length === 1 ? targetPhotos[0] : null);
+            setVisibilityTargetIds(ids);
+          }}
+          onDownloadPhotos={async (photoIds) => {
+            if (!photoIds || photoIds.length === 0) return;
+            try {
+              const result = await downloadSelectedPhotos(photoIds);
+              if (result.downloadedCount === 0) {
+                showToast('Could not download photo(s). Please check your connection.', 'error');
+              } else if (result.isZip) {
+                showToast(`Downloaded ${result.downloadedCount} photos as ZIP`, 'success');
+              } else {
+                showToast('Photo downloaded', 'success');
+              }
+            } catch (err) {
+              console.error('Download error:', err);
+              showToast('Failed to download photo(s)', 'error');
+            }
+          }}
+          onDeletePhotos={async (photoIds) => {
+            if (!photoIds || photoIds.length === 0) return;
+            try {
+              await localPhotoRepository.deletePhotos(photoIds);
+              const deletedSet = new Set(photoIds);
+              showToast(
+                `Deleted ${photoIds.length} ${photoIds.length === 1 ? 'photo' : 'photos'}`,
+                'success'
+              );
+              setSelectedClusterDetail((prev) => {
+                if (!prev?.photos) return prev;
+                const remaining = prev.photos.filter(
+                  (p) => !deletedSet.has(p.photoId || p.id)
+                );
+                return remaining.length > 0
+                  ? { ...prev, photos: remaining, photoCount: remaining.length }
+                  : null;
+              });
+              fetchAndIndexClusters();
+            } catch (err) {
+              console.error('Delete photos error:', err);
+              showToast('Failed to delete photos', 'error');
+            }
+          }}
+          onUpdateThumbnail={async (localClusterId, thumbnailPhotoId) => {
+            try {
+              const ok = await localPhotoRepository.updateClusterThumbnail(
+                localClusterId,
+                thumbnailPhotoId
+              );
+              if (ok) {
+                showToast('Cluster cover updated', 'success');
+                setSelectedClusterDetail((prev) => {
+                  if (!prev) return prev;
+                  const matched = prev.photos.find(
+                    (p) => (p.photoId || p.id) === thumbnailPhotoId
+                  );
+                  return matched ? { ...prev, thumbnail: matched } : prev;
+                });
+                fetchAndIndexClusters();
+              }
+            } catch (err) {
+              console.error('Update thumbnail error:', err);
+              showToast('Failed to update cover photo', 'error');
+            }
+          }}
         />
       )}
+
+      {/* Add Photos to Cluster Modal */}
+      <AddToClusterModal
+        isOpen={isAddToClusterOpen}
+        cluster={selectedClusterDetail}
+        existingPhotoIds={
+          new Set((selectedClusterDetail?.photos || []).map((p) => p.photoId || p.id))
+        }
+        userId={user?.userId}
+        onClose={() => setIsAddToClusterOpen(false)}
+        onAddNewPhotos={async ({ photos, visibility }) => {
+          if (!selectedClusterDetail) return;
+          try {
+            const { clusterId: nextLocalClusterId } =
+              await localPhotoRepository.addNewPhotosToCluster({
+                localClusterId: selectedClusterDetail.localClusterId,
+                photos,
+                location: selectedClusterDetail.location,
+                userId: user?.userId,
+                visibility,
+              });
+            showToast(
+              `Added ${photos.length} ${photos.length === 1 ? 'photo' : 'photos'} to cluster`,
+              'success'
+            );
+            const refreshed = nextLocalClusterId
+              ? await localPhotoRepository.getPhotosOfCluster(nextLocalClusterId)
+              : null;
+            if (refreshed && refreshed.length > 0) {
+              setSelectedClusterDetail((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      localClusterId: nextLocalClusterId,
+                      isMergedCluster: false,
+                      photos: refreshed,
+                      photoCount: refreshed.length,
+                    }
+                  : prev
+              );
+            }
+            fetchAndIndexClusters();
+          } catch (err) {
+            console.error('Failed to add new photos to cluster:', err);
+            showToast('Failed to add photos', 'error');
+          }
+        }}
+        onAddExistingPhotos={async (photoIds) => {
+          if (!selectedClusterDetail || !photoIds.length) return;
+          try {
+            const { clusterId: nextLocalClusterId, movedCount } =
+              await localPhotoRepository.movePhotosToCluster(
+                photoIds,
+                selectedClusterDetail.localClusterId,
+                selectedClusterDetail.location
+              );
+            showToast(
+              `Moved ${movedCount || photoIds.length} ${(movedCount || photoIds.length) === 1 ? 'photo' : 'photos'} to cluster`,
+              'success'
+            );
+            const refreshed = nextLocalClusterId
+              ? await localPhotoRepository.getPhotosOfCluster(nextLocalClusterId)
+              : null;
+            if (refreshed && refreshed.length > 0) {
+              setSelectedClusterDetail((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      localClusterId: nextLocalClusterId,
+                      isMergedCluster: false,
+                      photos: refreshed,
+                      photoCount: refreshed.length,
+                    }
+                  : prev
+              );
+            }
+            fetchAndIndexClusters();
+          } catch (err) {
+            console.error('Failed to move existing photos into cluster:', err);
+            showToast('Failed to move photos', 'error');
+          }
+        }}
+      />
 
       {/* Full-Screen Image Viewer */}
       <FullScreenImageViewer
@@ -942,19 +1087,34 @@ export const MapPage = () => {
 
       {/* Change Visibility Modal */}
       <ChangeVisibilityModal
-        isOpen={Boolean(visibilityTargetPhoto)}
-        selectedCount={1}
+        isOpen={Boolean(visibilityTargetPhoto) || visibilityTargetIds.length > 0}
+        selectedCount={
+          visibilityTargetIds.length > 0
+            ? visibilityTargetIds.length
+            : visibilityTargetPhoto
+              ? 1
+              : 0
+        }
         initialVisibility={visibilityTargetPhoto?.visibility || 'PUBLIC'}
-        onClose={() => setVisibilityTargetPhoto(null)}
+        onClose={() => {
+          setVisibilityTargetPhoto(null);
+          setVisibilityTargetIds([]);
+        }}
         onApply={async (newVisibility) => {
-          const targetId = visibilityTargetPhoto?.photoId || visibilityTargetPhoto?.id;
-          if (!targetId) return;
+          const targetIds =
+            visibilityTargetIds.length > 0
+              ? visibilityTargetIds
+              : visibilityTargetPhoto
+                ? [visibilityTargetPhoto.photoId || visibilityTargetPhoto.id].filter(Boolean)
+                : [];
+          if (targetIds.length === 0) return;
+          const idSet = new Set(targetIds);
           try {
-            await localPhotoRepository.updatePhotosVisibility([targetId], newVisibility);
+            await localPhotoRepository.updatePhotosVisibility(targetIds, newVisibility);
             showToast(`Updated visibility to ${newVisibility}`, 'success');
             setFullScreenPhotos((prev) =>
               prev.map((p) =>
-                (p.photoId || p.id) === targetId ? { ...p, visibility: newVisibility } : p
+                idSet.has(p.photoId || p.id) ? { ...p, visibility: newVisibility } : p
               )
             );
             setSelectedClusterDetail((prev) => {
@@ -962,11 +1122,12 @@ export const MapPage = () => {
               return {
                 ...prev,
                 photos: prev.photos.map((p) =>
-                  (p.photoId || p.id) === targetId ? { ...p, visibility: newVisibility } : p
+                  idSet.has(p.photoId || p.id) ? { ...p, visibility: newVisibility } : p
                 ),
               };
             });
             setVisibilityTargetPhoto(null);
+            setVisibilityTargetIds([]);
             fetchAndIndexClusters();
           } catch (err) {
             console.error('Visibility update error:', err);
