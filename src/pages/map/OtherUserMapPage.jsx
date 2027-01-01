@@ -7,6 +7,7 @@ import { useClusterRadius } from '../../hooks/useClusterRadius';
 import PinPicMapContainer from '../../components/map/PinPicMapContainer';
 import PinPicClusterMarker from '../../components/map/PinPicClusterMarker';
 import ClusterRadiusControl from '../../components/map/ClusterRadiusControl';
+import MapZoomControls from '../../components/map/MapZoomControls';
 import SelectedPhotoCard from '../../components/map/SelectedPhotoCard';
 import SelectedClusterSheet from '../../components/map/SelectedClusterSheet';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
@@ -23,8 +24,10 @@ export const OtherUserMapPage = () => {
   const [visibleNodes, setVisibleNodes] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const mapRef = useRef(null);
   const [mapCenter, setMapCenter] = useState({ lat: 20.5937, lng: 78.9629 });
   const [mapZoom, setMapZoom] = useState(5);
+  const [currentZoom, setCurrentZoom] = useState(5);
   const [boundsFit, setBoundsFit] = useState(null);
   const lastCameraRef = useRef(null);
   const hasAutoCenteredRef = useRef(false);
@@ -99,8 +102,17 @@ export const OtherUserMapPage = () => {
 
   const handleCameraChange = useCallback(({ bbox, zoom, center }) => {
     lastCameraRef.current = { bbox, zoom, center };
+    setCurrentZoom(zoom);
     const nodes = clusteringSystem.current.getClusters(bbox, zoom);
     setVisibleNodes(nodes);
+  }, []);
+
+  const handleZoomIn = useCallback(() => {
+    mapRef.current?.zoomIn();
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    mapRef.current?.zoomOut();
   }, []);
 
   const handleNodeClick = useCallback((node) => {
@@ -207,7 +219,18 @@ export const OtherUserMapPage = () => {
         </button>
       </div>
 
+      {/* Bottom Right Zoom Controls */}
+      <div className="absolute bottom-8 right-5 sm:bottom-8 sm:right-8 z-20 pointer-events-none">
+        <MapZoomControls
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          canZoomIn={currentZoom < 20}
+          canZoomOut={currentZoom > 2}
+        />
+      </div>
+
       <PinPicMapContainer
+        mapRef={mapRef}
         center={mapCenter}
         zoom={mapZoom}
         boundsFit={boundsFit}

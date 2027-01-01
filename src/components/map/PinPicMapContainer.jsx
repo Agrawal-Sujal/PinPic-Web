@@ -131,11 +131,29 @@ function MapEventsHandler({ onCameraChange, onMapClick }) {
   return null;
 }
 
+// Exposes the underlying Leaflet map instance to parent components via ref
+function MapInstanceBridge({ mapRef }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!mapRef) return undefined;
+    mapRef.current = map;
+    return () => {
+      if (mapRef.current === map) {
+        mapRef.current = null;
+      }
+    };
+  }, [map, mapRef]);
+
+  return null;
+}
+
 export const PinPicMapContainer = ({
   center = { lat: 20.5937, lng: 78.9629 },
   zoom = 5,
   boundsFit = null,
   isSelectingLocation = false,
+  mapRef = null,
   onCameraChange,
   onMapClick,
   children,
@@ -184,6 +202,8 @@ export const PinPicMapContainer = ({
       <MapContainer
         center={[center.lat, center.lng]}
         zoom={zoom}
+        minZoom={2}
+        maxZoom={20}
         zoomControl={false}
         className={`w-full h-full ${isSelectingLocation ? 'cursor-crosshair' : ''}`}
       >
@@ -199,6 +219,7 @@ export const PinPicMapContainer = ({
           maxZoom={20}
         />
 
+        <MapInstanceBridge mapRef={mapRef} />
         <MapBoundsController boundsFit={boundsFit} />
         <MapCenterController center={center} zoom={zoom} />
         <MapEventsHandler onCameraChange={onCameraChange} onMapClick={onMapClick} />
