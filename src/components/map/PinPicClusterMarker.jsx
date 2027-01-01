@@ -69,13 +69,13 @@ function formatClusterCount(count) {
  * image URL protocols to prevent XSS / CSS injection.
  *
  * Renders:
- * - When merged cluster (isCluster / count > 1): Solid #CC5500 circle with centered rounded count (matches Android MarkerIconFactory).
- * - When leaf cluster (count == 1): Coral pointer pin with photo thumbnail.
+ * - When merged cluster (isCluster / pointId == null): Solid #CC5500 circle with centered rounded count (matches Android MarkerIconFactory).
+ * - When leaf cluster (pointId != null, even if count > 1): Coral pointer pin with photo thumbnail (matches Android PhotoMapMarker).
  * - When isDimmed == true: Fades out marker (22% opacity, grayscale) for active Collection filter mode.
  */
 function createClusterDivIcon(node, isSelected = false, isDimmed = false) {
   const count = node.count || 1;
-  const isCluster = Boolean(node.isCluster) || count > 1;
+  const isCluster = Boolean(node.isMergedCluster ?? node.isCluster);
   const thumbUrl = node.thumbnailUrl;
 
   const root = document.createElement('div');
