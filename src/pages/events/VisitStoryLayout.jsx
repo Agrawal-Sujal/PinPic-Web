@@ -8,6 +8,7 @@ import {
   Edit2,
   Check,
   X,
+  Plus,
   ArrowLeft,
   Users,
   ChevronRight,
@@ -18,6 +19,8 @@ import { useToast } from '../../context/ToastContext';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
 import DeleteCollectionModal from '../../components/events/DeleteCollectionModal';
+import EditCollectionModal from '../../components/events/EditCollectionModal';
+import AddPhotosModal from '../../components/events/AddPhotosModal';
 
 export const VisitStoryLayout = ({ collection, onReload }) => {
   const navigate = useNavigate();
@@ -36,6 +39,10 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
   // Deletion modals
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [photoToRemove, setPhotoToRemove] = useState(null);
+
+  // Edit & Add Photos modal state
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isAddPhotosModalOpen, setIsAddPhotosModalOpen] = useState(false);
 
   if (!collection) return null;
 
@@ -125,6 +132,25 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsAddPhotosModalOpen(true)}
+            className="px-3 py-1.5 rounded-full border border-pinpic-border-light dark:border-pinpic-outline-dark hover:bg-black/5 dark:hover:bg-white/5 font-semibold text-xs flex items-center gap-1.5 transition-all shadow-sm"
+            aria-label="Add Photos"
+            title="Add Photos"
+          >
+            <Plus className="w-3.5 h-3.5 text-pinpic-teal" />
+            <span className="hidden sm:inline">Add Photos</span>
+          </button>
+
+          <button
+            onClick={() => setIsEditModalOpen(true)}
+            className="p-2 rounded-full border border-pinpic-border-light dark:border-pinpic-outline-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            aria-label="Edit Visit Details"
+            title="Edit Details"
+          >
+            <Edit2 className="w-4 h-4" />
+          </button>
+
           <button
             onClick={() => navigate(`/map?collectionId=${collection.id}`)}
             className="px-4 py-1.5 rounded-full bg-pinpic-teal dark:bg-pinpic-teal-dark text-white font-semibold text-xs hover:opacity-95 transition-all shadow-sm flex items-center gap-1.5 active:scale-95"
@@ -264,10 +290,17 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
         </div>
 
         {allPhotos.length === 0 ? (
-          <div className="text-center py-12 border-2 border-dashed border-pinpic-border-light dark:border-pinpic-outline-dark rounded-3xl p-8">
+          <div className="text-center py-12 border-2 border-dashed border-pinpic-border-light dark:border-pinpic-outline-dark rounded-3xl p-8 space-y-3">
             <p className="text-sm text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark">
               No photos currently in this visit.
             </p>
+            <button
+              onClick={() => setIsAddPhotosModalOpen(true)}
+              className="px-5 py-2 rounded-full font-bold text-xs bg-pinpic-teal text-white inline-flex items-center gap-1.5 shadow-md"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Photos</span>
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
@@ -404,6 +437,22 @@ export const VisitStoryLayout = ({ collection, onReload }) => {
         collection={collection}
         onClose={() => setIsDeleteModalOpen(false)}
         onConfirm={handleDeleteCollection}
+      />
+
+      {/* Edit Collection Modal */}
+      <EditCollectionModal
+        isOpen={isEditModalOpen}
+        collection={collection}
+        onClose={() => setIsEditModalOpen(false)}
+        onSaved={onReload}
+      />
+
+      {/* Add Photos Modal */}
+      <AddPhotosModal
+        isOpen={isAddPhotosModalOpen}
+        collection={collection}
+        onClose={() => setIsAddPhotosModalOpen(false)}
+        onAdded={onReload}
       />
 
       {/* Photo Removal Confirmation Modal */}

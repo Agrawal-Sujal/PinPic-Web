@@ -5,18 +5,19 @@ import {
   Calendar,
   Clock,
   Trash2,
+  Edit2,
   Plus,
   ArrowLeft,
   Sparkles,
   ArrowUpDown,
-  X,
 } from 'lucide-react';
 import { safeFormatDate } from '../../utils/dateUtils';
 import { useToast } from '../../context/ToastContext';
 import { localCollectionRepository } from '../../data/localCollectionRepository';
-import PhotoSelectionStep from '../../components/events/PhotoSelectionStep';
 import FullScreenImageViewer from '../../components/common/FullScreenImageViewer';
 import DeleteCollectionModal from '../../components/events/DeleteCollectionModal';
+import EditCollectionModal from '../../components/events/EditCollectionModal';
+import AddPhotosModal from '../../components/events/AddPhotosModal';
 
 export const CustomStoryLayout = ({ collection, onReload }) => {
   const navigate = useNavigate();
@@ -25,9 +26,9 @@ export const CustomStoryLayout = ({ collection, onReload }) => {
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
 
-  // Add more photos modal state
+  // Add more photos & edit modal state
   const [isAddPhotosModalOpen, setIsAddPhotosModalOpen] = useState(false);
-  const [selectedToAdd, setSelectedToAdd] = useState(new Set());
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
   // Sorting state
   const [sortOrder, setSortOrder] = useState(collection.sortOrder || 'newest');
@@ -66,23 +67,6 @@ export const CustomStoryLayout = ({ collection, onReload }) => {
       if (onReload) onReload();
     } catch (err) {
       console.error('Failed to update sort order:', err);
-    }
-  };
-
-  const handleAddPhotos = async () => {
-    if (selectedToAdd.size === 0) return;
-    try {
-      await localCollectionRepository.addPhotosToCollection(
-        collection.id,
-        Array.from(selectedToAdd)
-      );
-      showToast(`Added ${selectedToAdd.size} photo(s) to collection`, 'success');
-      setIsAddPhotosModalOpen(false);
-      setSelectedToAdd(new Set());
-      if (onReload) onReload();
-    } catch (err) {
-      console.error('Failed to add photos to collection:', err);
-      showToast('Failed to add photos', 'error');
     }
   };
 
@@ -145,6 +129,15 @@ export const CustomStoryLayout = ({ collection, onReload }) => {
           >
             <Plus className="w-3.5 h-3.5 text-blue-500" />
             <span className="hidden sm:inline">Add Photos</span>
+          </button>
+
+          <button
+            onClick={() => setIsEditModalOpen(true)}
+            className="p-2 rounded-full border border-pinpic-border-light dark:border-pinpic-outline-dark hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            aria-label="Edit Collection Details"
+            title="Edit Details"
+          >
+            <Edit2 className="w-4 h-4" />
           </button>
 
           <button
@@ -336,39 +329,20 @@ export const CustomStoryLayout = ({ collection, onReload }) => {
       </main>
 
       {/* Add Photos Modal */}
-      {isAddPhotosModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-lg bg-pinpic-surface-light dark:bg-pinpic-surface-container-dark rounded-3xl p-6 shadow-2xl border border-pinpic-border-light dark:border-pinpic-outline-dark space-y-4 max-h-[90vh] flex flex-col">
-            <div className="flex items-center justify-between pb-2 border-b border-pinpic-border-light dark:border-pinpic-outline-dark">
-              <h3 className="font-bold text-base">Add Uploaded Photos to Collection</h3>
-              <button
-                onClick={() => setIsAddPhotosModalOpen(false)}
-                className="p-1 rounded-full hover:bg-black/5"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <AddPhotosModal
+        isOpen={isAddPhotosModalOpen}
+        collection={collection}
+        onClose={() => setIsAddPhotosModalOpen(false)}
+        onAdded={onReload}
+      />
 
-            <div className="flex-1 overflow-y-auto">
-              <PhotoSelectionStep
-                selectedPhotoIds={selectedToAdd}
-                onTogglePhoto={(id) => {
-                  setSelectedToAdd((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(id)) next.delete(id);
-                    else next.add(id);
-                    return next;
-                  });
-                }}
-                onSelectAll={(ids) => setSelectedToAdd(new Set(ids))}
-                onClearAll={() => setSelectedToAdd(new Set())}
-                onNext={handleAddPhotos}
-                onBack={() => setIsAddPhotosModalOpen(false)}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Edit Collection Modal */}
+      <EditCollectionModal
+        isOpen={isEditModalOpen}
+        collection={collection}
+        onClose={() => setIsEditModalOpen(false)}
+        onSaved={onReload}
+      />
 
       {/* Full-Screen Image Viewer */}
       {viewerOpen && (
