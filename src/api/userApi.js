@@ -24,8 +24,10 @@ export const userApi = {
     return response.data;
   },
 
-  getUserPhotos: async (userId) => {
-    const response = await api.get(`/users/${userId}/photos`);
+  getUserPhotos: async (userId, page = 0, size = 24) => {
+    const response = await api.get(`/users/${userId}/photos`, {
+      params: { page, size },
+    });
     return response.data;
   },
 

@@ -26,11 +26,6 @@ export const photoApi = {
     return response.data;
   },
 
-  getUserPhotos: async (userId) => {
-    const response = await api.get(`/photos/user/${userId}`);
-    return response.data;
-  },
-
   getUserClusters: async (userId) => {
     const response = await api.get(`/photos/user/${userId}/clusters`);
     return response.data;

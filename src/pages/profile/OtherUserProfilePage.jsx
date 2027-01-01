@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, MapPin, UserPlus, UserCheck, Grid } from 'lucide-react';
 import { userApi } from '../../api/userApi';
@@ -7,6 +7,21 @@ import FullScreenImageViewer from '../../components/common/FullScreenImageViewer
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import FollowListModal from '../../components/profile/FollowListModal';
 
+const PAGE_SIZE = 24;
+
+const mergeUniquePhotos = (existing, incoming) => {
+  const seen = new Set(existing.map((p) => p.photoId ?? p.id));
+  const merged = [...existing];
+  for (const photo of incoming) {
+    const id = photo.photoId ?? photo.id;
+    if (!seen.has(id)) {
+      seen.add(id);
+      merged.push(photo);
+    }
+  }
+  return merged;
+};
+
 export const OtherUserProfilePage = () => {
   const { userId } = useParams();
   const navigate = useNavigate();
@@ -14,13 +29,22 @@ export const OtherUserProfilePage = () => {
 
   const [profile, setProfile] = useState(null);
   const [photos, setPhotos] = useState([]);
+  const [totalPhotos, setTotalPhotos] = useState(0);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(null);
   const [followLoading, setFollowLoading] = useState(false);
 
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [followModalOpen, setFollowModalOpen] = useState(false);
   const [followModalTab, setFollowModalTab] = useState('followers');
+
+  const requestVersionRef = useRef(0);
+  const sentinelRef = useRef(null);
+  const loadingMoreRef = useRef(false);
 
   const refreshOtherProfile = async () => {
     try {
@@ -38,25 +62,91 @@ export const OtherUserProfilePage = () => {
   };
 
   useEffect(() => {
+    const version = ++requestVersionRef.current;
+    loadingMoreRef.current = false;
+
     const fetchOtherUser = async () => {
       try {
         setLoading(true);
+        setPhotos([]);
+        setTotalPhotos(0);
+        setPage(0);
+        setHasMore(false);
+        setLoadMoreError(null);
+
         const [profileRes, photosRes] = await Promise.all([
           userApi.getUserProfile(userId),
-          userApi.getUserPhotos(userId).catch(() => []),
+          userApi.getUserPhotos(userId, 0, PAGE_SIZE).catch(() => null),
         ]);
+
+        if (version !== requestVersionRef.current) return;
+
         setProfile(profileRes);
-        setPhotos(photosRes || []);
+        const content = photosRes?.content || [];
+        setPhotos(content);
+        setTotalPhotos(photosRes?.totalElements ?? content.length);
+        setPage(photosRes?.page ?? 0);
+        setHasMore(Boolean(photosRes?.hasNext));
       } catch (err) {
+        if (version !== requestVersionRef.current) return;
         console.error('Error fetching user profile:', err);
         showToast('Failed to load user profile', 'error');
       } finally {
-        setLoading(false);
+        if (version === requestVersionRef.current) {
+          setLoading(false);
+        }
       }
     };
 
     if (userId) fetchOtherUser();
   }, [userId]);
+
+  const loadMorePhotos = useCallback(async () => {
+    if (!userId || !hasMore || loadingMoreRef.current) return;
+
+    const version = requestVersionRef.current;
+    const nextPage = page + 1;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+
+    try {
+      const photosRes = await userApi.getUserPhotos(userId, nextPage, PAGE_SIZE);
+      if (version !== requestVersionRef.current) return;
+
+      const content = photosRes?.content || [];
+      setPhotos((prev) => mergeUniquePhotos(prev, content));
+      setTotalPhotos(photosRes?.totalElements ?? 0);
+      setPage(photosRes?.page ?? nextPage);
+      setHasMore(Boolean(photosRes?.hasNext));
+    } catch (err) {
+      if (version !== requestVersionRef.current) return;
+      console.error('Error loading more photos:', err);
+      setLoadMoreError('Failed to load more photos');
+    } finally {
+      if (version === requestVersionRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [userId, hasMore, page]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel || !hasMore || loading) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && !loadingMoreRef.current) {
+          loadMorePhotos();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadMorePhotos]);
 
   const handleToggleFollow = async () => {
     if (!profile) return;
@@ -135,7 +225,7 @@ export const OtherUserProfilePage = () => {
 
           <div className="flex-1 flex justify-around text-center">
             <div>
-              <span className="block text-lg sm:text-xl font-extrabold">{photos.length}</span>
+              <span className="block text-lg sm:text-xl font-extrabold">{totalPhotos}</span>
               <span className="text-xs text-pinpic-text-secondary-light font-medium">Photos</span>
             </div>
             <button
@@ -210,25 +300,49 @@ export const OtherUserProfilePage = () => {
           No public photos available.
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-2">
-          {photos.map((photo, idx) => (
-            <div
-              key={photo.photoId || photo.id}
-              onClick={() => {
-                setViewerIndex(idx);
-                setViewerOpen(true);
-              }}
-              className="relative aspect-square rounded-xl overflow-hidden bg-black/5 cursor-pointer group shadow-sm hover:opacity-90"
-            >
-              <img
-                src={photo.photoUrl || photo.url}
-                alt={photo.name || 'Photo'}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                loading="lazy"
-              />
-            </div>
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-3 gap-2">
+            {photos.map((photo, idx) => (
+              <div
+                key={photo.photoId || photo.id}
+                onClick={() => {
+                  setViewerIndex(idx);
+                  setViewerOpen(true);
+                }}
+                className="relative aspect-square rounded-xl overflow-hidden bg-black/5 cursor-pointer group shadow-sm hover:opacity-90"
+              >
+                <img
+                  src={photo.photoUrl || photo.url}
+                  alt={photo.name || 'Photo'}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                  loading="lazy"
+                />
+              </div>
+            ))}
+          </div>
+
+          <div ref={sentinelRef} className="mt-6 flex flex-col items-center justify-center min-h-[40px]">
+            {loadingMore && <LoadingSpinner text="Loading more photos..." />}
+            {loadMoreError && !loadingMore && (
+              <button
+                type="button"
+                onClick={loadMorePhotos}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-pinpic-coral bg-pinpic-coral/10 hover:bg-pinpic-coral/20 transition-colors"
+              >
+                Retry loading more
+              </button>
+            )}
+            {!loadingMore && !loadMoreError && hasMore && (
+              <button
+                type="button"
+                onClick={loadMorePhotos}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-pinpic-text-secondary-light hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              >
+                Load more
+              </button>
+            )}
+          </div>
+        </>
       )}
 
       {/* Full-Screen Image Viewer */}
