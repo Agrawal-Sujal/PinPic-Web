@@ -139,6 +139,8 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
   const [visibility, setVisibility] = useState('PRIVATE');
   const [dateText, setDateText] = useState('');
   const [timeText, setTimeText] = useState('');
+  const [initialDateText, setInitialDateText] = useState('');
+  const [initialTimeText, setInitialTimeText] = useState('');
   const [locationName, setLocationName] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
@@ -156,9 +158,15 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
     setName(photo.photoName || photo.name || '');
     setVisibility(photo.visibility || 'PRIVATE');
 
-    const initialDate = photo.takenAt ? new Date(photo.takenAt) : new Date();
-    setDateText(formatDateDDMMYYYY(initialDate));
-    setTimeText(formatTime12h(initialDate));
+    const parsedInitial = photo.takenAt ? new Date(photo.takenAt) : null;
+    const initialDate =
+      parsedInitial && !Number.isNaN(parsedInitial.getTime()) ? parsedInitial : new Date();
+    const formattedDate = formatDateDDMMYYYY(initialDate);
+    const formattedTime = formatTime12h(initialDate);
+    setDateText(formattedDate);
+    setTimeText(formattedTime);
+    setInitialDateText(formattedDate);
+    setInitialTimeText(formattedTime);
 
     if (photo.location?.latitude != null && photo.location?.longitude != null) {
       setLatitude(String(Number(photo.location.latitude).toFixed(6)));
@@ -206,13 +214,14 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
 
   const dateWillChange = useMemo(() => {
     if (!photo) return false;
+    if (dateText === initialDateText && timeText === initialTimeText) return false;
     const nextIso = combineDateAndTime(dateText, timeText);
     if (!nextIso) return false;
     const oldMs = photo.takenAt ? new Date(photo.takenAt).getTime() : NaN;
     const nextMs = new Date(nextIso).getTime();
     if (Number.isNaN(oldMs)) return true;
     return Math.abs(oldMs - nextMs) >= 1000;
-  }, [photo, dateText, timeText]);
+  }, [photo, dateText, timeText, initialDateText, initialTimeText]);
 
   const hasAnyChange = useMemo(() => {
     if (!photo) return false;
@@ -394,10 +403,13 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
       return;
     }
 
-    const nextTakenAt = combineDateAndTime(dateText, timeText);
-    if (!nextTakenAt) {
-      setErrorMsg('Please select a valid date and time.');
-      return;
+    let nextTakenAt;
+    if (dateWillChange) {
+      nextTakenAt = combineDateAndTime(dateText, timeText);
+      if (!nextTakenAt) {
+        setErrorMsg('Please select a valid date and time.');
+        return;
+      }
     }
 
     const nextLocation = hasValidCoords
@@ -415,7 +427,7 @@ export const EditPhotoModal = ({ isOpen, photo, onClose, onSaved }) => {
       const updated = await localPhotoRepository.updatePhotoDetails(targetId, {
         name: name.trim() || photo.photoName || photo.name || 'Photo',
         visibility,
-        takenAt: nextTakenAt,
+        ...(dateWillChange ? { takenAt: nextTakenAt } : {}),
         location: nextLocation,
       });
 
