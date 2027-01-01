@@ -13,6 +13,7 @@ import PinPicClusterMarker, { TripStopMarker } from '../../components/map/PinPic
 import DroppedPinMarker from '../../components/map/DroppedPinMarker';
 import LocationSearchBar from '../../components/map/LocationSearchBar';
 import ClusterRadiusControl from '../../components/map/ClusterRadiusControl';
+import MapZoomControls from '../../components/map/MapZoomControls';
 import SelectedPhotoCard from '../../components/map/SelectedPhotoCard';
 import SelectedClusterSheet from '../../components/map/SelectedClusterSheet';
 import AddPhotoBottomSheet from '../../components/map/AddPhotoBottomSheet';
@@ -37,8 +38,10 @@ export const MapPage = () => {
   const [loading, setLoading] = useState(true);
 
   // Map state
+  const mapRef = useRef(null);
   const [mapCenter, setMapCenter] = useState({ lat: 20.5937, lng: 78.9629 });
   const [mapZoom, setMapZoom] = useState(5);
+  const [currentZoom, setCurrentZoom] = useState(5);
   const [boundsFit, setBoundsFit] = useState(null);
   const lastCameraRef = useRef(null);
   const hasAutoCenteredRef = useRef(false);
@@ -214,8 +217,17 @@ export const MapPage = () => {
   // Fast O(log N) camera-idle query over KD-Tree
   const handleCameraChange = useCallback(({ bbox, zoom, center }) => {
     lastCameraRef.current = { bbox, zoom, center };
+    setCurrentZoom(zoom);
     const nodes = clusteringSystem.current.getClusters(bbox, zoom);
     setVisibleNodes(nodes);
+  }, []);
+
+  const handleZoomIn = useCallback(() => {
+    mapRef.current?.zoomIn();
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    mapRef.current?.zoomOut();
   }, []);
 
   const handleNodeClick = useCallback((node) => {
@@ -696,9 +708,18 @@ export const MapPage = () => {
         )}
       </div>
 
-      {/* Add Photo Floating Action Button (FAB) at Bottom Right - only when addPhotoMode is NONE and not activeTrip */}
-      {addPhotoMode === 'NONE' && !activeTrip && (
-        <div className="absolute bottom-24 right-5 sm:bottom-8 sm:right-8 z-30 pointer-events-auto animate-in fade-in zoom-in-90">
+      {/* Bottom Right Map Controls (Zoom Controls + Add Photo FAB) */}
+      <div className="absolute bottom-24 right-5 sm:bottom-8 sm:right-8 z-30 flex flex-col items-end gap-3 pointer-events-none">
+        {addPhotoMode !== 'PHOTOS_SELECTED' && (
+          <MapZoomControls
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            canZoomIn={currentZoom < 20}
+            canZoomOut={currentZoom > 2}
+          />
+        )}
+
+        {addPhotoMode === 'NONE' && !activeTrip && (
           <button
             onClick={() => {
               setSelectedNode(null);
@@ -706,16 +727,17 @@ export const MapPage = () => {
               setSearchedLocationPin(null);
               setAddPhotoMode('SELECT_LOCATION');
             }}
-            className="flex items-center gap-2 py-3.5 px-5 rounded-full bg-pinpic-coral hover:bg-pinpic-coral/95 text-white font-bold shadow-xl shadow-pinpic-coral/30 hover:scale-105 active:scale-95 transition-all"
+            className="pointer-events-auto flex items-center gap-2 py-3.5 px-5 rounded-full bg-pinpic-coral hover:bg-pinpic-coral/95 text-white font-bold shadow-xl shadow-pinpic-coral/30 hover:scale-105 active:scale-95 transition-all animate-in fade-in zoom-in-90"
           >
             <Plus className="w-5 h-5 stroke-[2.5]" />
             <span className="text-sm">Pin Photo</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* OpenStreetMap with Android App Map Theme Palette */}
       <PinPicMapContainer
+        mapRef={mapRef}
         center={mapCenter}
         zoom={mapZoom}
         boundsFit={boundsFit}

@@ -14,7 +14,7 @@ import {
  */
 export const ClusterRadiusControl = ({ radius = DEFAULT_CLUSTER_RADIUS, onChange, disabled = false }) => {
   const { isDark } = useTheme();
-  const [isExpanded, setIsExpanded] = useState(true);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   const stopPropagation = (e) => {
     e.stopPropagation();
@@ -142,13 +142,6 @@ export const ClusterRadiusControl = ({ radius = DEFAULT_CLUSTER_RADIUS, onChange
             </button>
           );
         })}
-      </div>
-
-      {/* Min / Default / Max limits footer */}
-      <div className="flex items-center justify-between text-[9px] font-medium text-pinpic-text-secondary-light/80 dark:text-pinpic-text-secondary-dark/80 mt-1.5 pt-1 border-t border-pinpic-border-light/60 dark:border-pinpic-outline-dark/60">
-        <span>Min {MIN_CLUSTER_RADIUS}</span>
-        <span>Default {DEFAULT_CLUSTER_RADIUS}</span>
-        <span>Max {MAX_CLUSTER_RADIUS}</span>
       </div>
     </div>
   );
