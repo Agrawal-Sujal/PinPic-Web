@@ -999,6 +999,287 @@ export const localPhotoRepository = {
     syncScheduler.scheduleSync();
     return true;
   },
+
+  /**
+   * Add new photo files directly into an existing cluster (or create a new cluster if localClusterId is null).
+   */
+  addNewPhotosToCluster: async ({
+    localClusterId = null,
+    photos = [],
+    location = null,
+    dateStr = null,
+    userId = null,
+    visibility = 'PRIVATE',
+  }) => {
+    if (!photos || photos.length === 0) return { clusterId: localClusterId, photoIds: [] };
+
+    if (!localClusterId) {
+      return localPhotoRepository.savePhotosWithCluster({
+        photos,
+        location,
+        dateStr,
+        userId,
+        visibility,
+      });
+    }
+
+    const now = new Date().toISOString();
+    const insertedPhotoIds = [];
+
+    // Pre-generate compressed variants outside the IndexedDB transaction
+    const preparedPhotos = await Promise.all(
+      photos.map(async (p) => {
+        const blob = p.file || p.fileBlob || null;
+        if (!blob) {
+          return { photo: p, blob: null, previewBlob: null, thumbnailBlob: null };
+        }
+        try {
+          const variants = await generateImageVariants(blob);
+          return {
+            photo: p,
+            blob,
+            previewBlob: variants.previewBlob || null,
+            thumbnailBlob: variants.thumbnailBlob || null,
+          };
+        } catch (err) {
+          console.warn('[localPhotoRepository] Variant generation skipped:', err);
+          return { photo: p, blob, previewBlob: null, thumbnailBlob: null };
+        }
+      })
+    );
+
+    let resolvedClusterId = localClusterId;
+
+    await db.transaction('rw', [db.photos, db.clusters], async () => {
+      const targetCluster = await db.clusters.get(localClusterId);
+      if (!targetCluster || targetCluster.isDeleted) {
+        // Fallback: create a new cluster if target was deleted concurrently
+        const isPublic = visibility === 'PUBLIC';
+        resolvedClusterId = await db.clusters.add({
+          globalClusterId: null,
+          location,
+          photoCount: preparedPhotos.length,
+          visibility,
+          publicPhotoCount: isPublic ? preparedPhotos.length : 0,
+          privatePhotoCount: isPublic ? 0 : preparedPhotos.length,
+          ...NEW_LOCAL_SYNC_FIELDS,
+        });
+      }
+
+      const activeCluster = await db.clusters.get(resolvedClusterId);
+      const clusterLocation = activeCluster?.location || location;
+      const globalClusterId = activeCluster?.globalClusterId ?? null;
+
+      for (let i = 0; i < preparedPhotos.length; i++) {
+        const { photo: p, blob, previewBlob, thumbnailBlob } = preparedPhotos[i];
+        const photoLocalId = await db.photos.add({
+          globalPhotoId: p.globalPhotoId || null,
+          photoName: p.name || p.file?.name || `Photo ${i + 1}`,
+          clusterId: resolvedClusterId,
+          globalClusterId,
+          userId: userId || 'unknown',
+          takenAt: p.takenAt || dateStr || now,
+          editedAt: now,
+          location: clusterLocation,
+          visibility,
+          fileBlob: blob,
+          previewBlob,
+          thumbnailBlob,
+          photoUrl: p.photoUrl || null,
+          previewPhotoUrl: null,
+          thumbnailPhotoUrl: null,
+          ...NEW_LOCAL_SYNC_FIELDS,
+        });
+        insertedPhotoIds.push(photoLocalId);
+      }
+
+      // Recalculate cluster stats
+      const byLocalId = new Map();
+      const localRows = await db.photos.where('clusterId').equals(resolvedClusterId).toArray();
+      localRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
+      if (globalClusterId != null) {
+        const gStr = String(globalClusterId);
+        const gKeys = /^\d+$/.test(gStr) ? [Number(gStr), gStr] : [gStr];
+        const globalRows = await db.photos.where('globalClusterId').anyOf(gKeys).toArray();
+        globalRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
+      }
+      const remaining = Array.from(byLocalId.values()).filter((p) => !p.isDeleted);
+      const publicCount = remaining.filter((p) => p.visibility === 'PUBLIC').length;
+      const privateCount = remaining.filter((p) => p.visibility === 'PRIVATE').length;
+      const calculatedVisibility = publicCount > 0 ? 'PUBLIC' : 'PRIVATE';
+      const thumbExists = remaining.some((p) => p.localPhotoId === activeCluster.thumbnailId);
+
+      await db.clusters.update(
+        resolvedClusterId,
+        withPendingVersion(activeCluster, {
+          photoCount: remaining.length,
+          publicPhotoCount: publicCount,
+          privatePhotoCount: privateCount,
+          visibility: calculatedVisibility,
+          thumbnailId: thumbExists
+            ? activeCluster.thumbnailId
+            : remaining[0]?.localPhotoId ?? insertedPhotoIds[0] ?? null,
+        })
+      );
+    });
+
+    notifyRepositoryChanged();
+    syncScheduler.scheduleSync();
+    return { clusterId: resolvedClusterId, photoIds: insertedPhotoIds };
+  },
+
+  /**
+   * Move existing gallery photos into a target cluster, updating their location to match
+   * and marking location as edited when moving from a different location.
+   */
+  movePhotosToCluster: async (photoIds = [], targetLocalClusterId = null, fallbackLocation = null) => {
+    if (!photoIds || photoIds.length === 0) return { clusterId: targetLocalClusterId, movedCount: 0 };
+
+    const now = new Date().toISOString();
+    const isLocDifferent = (a, b) => {
+      if (!a && !b) return false;
+      if (!a || !b) return true;
+      return (
+        Math.abs(Number(a.latitude) - Number(b.latitude)) >= 1e-6 ||
+        Math.abs(Number(a.longitude) - Number(b.longitude)) >= 1e-6
+      );
+    };
+
+    const recalcClusterStats = async (clusterId) => {
+      const cluster = await db.clusters.get(clusterId);
+      if (!cluster) return;
+      const byLocalId = new Map();
+      const localRows = await db.photos.where('clusterId').equals(clusterId).toArray();
+      localRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
+      if (cluster.globalClusterId != null) {
+        const gStr = String(cluster.globalClusterId);
+        const gKeys = /^\d+$/.test(gStr) ? [Number(gStr), gStr] : [gStr];
+        const globalRows = await db.photos.where('globalClusterId').anyOf(gKeys).toArray();
+        globalRows.forEach((p) => byLocalId.set(p.localPhotoId, p));
+      }
+      const remaining = Array.from(byLocalId.values()).filter((p) => !p.isDeleted);
+      if (remaining.length === 0) {
+        if (cluster.globalClusterId != null) {
+          await db.clusters.update(clusterId, withPendingVersion(cluster, { isDeleted: true }));
+        } else {
+          await db.clusters.delete(clusterId);
+        }
+      } else {
+        const publicCount = remaining.filter((p) => p.visibility === 'PUBLIC').length;
+        const privateCount = remaining.filter((p) => p.visibility === 'PRIVATE').length;
+        const calculatedVisibility = publicCount > 0 ? 'PUBLIC' : 'PRIVATE';
+        const thumbExists = remaining.some((p) => p.localPhotoId === cluster.thumbnailId);
+        await db.clusters.update(
+          clusterId,
+          withPendingVersion(cluster, {
+            photoCount: remaining.length,
+            publicPhotoCount: publicCount,
+            privatePhotoCount: privateCount,
+            visibility: calculatedVisibility,
+            thumbnailId: thumbExists ? cluster.thumbnailId : remaining[0].localPhotoId,
+          })
+        );
+      }
+    };
+
+    let resolvedClusterId = targetLocalClusterId;
+    let movedCount = 0;
+
+    await db.transaction('rw', [db.photos, db.clusters], async () => {
+      const photos = await resolvePhotosByIds(photoIds);
+      if (photos.length === 0) return;
+
+      let targetCluster = resolvedClusterId ? await db.clusters.get(resolvedClusterId) : null;
+      if (!targetCluster || targetCluster.isDeleted) {
+        if (!fallbackLocation) {
+          throw new Error('Target cluster not found');
+        }
+        resolvedClusterId = await db.clusters.add({
+          globalClusterId: null,
+          location: fallbackLocation,
+          thumbnailId: photos[0].localPhotoId,
+          photoCount: 0,
+          visibility: 'PRIVATE',
+          publicPhotoCount: 0,
+          privatePhotoCount: 0,
+          ...NEW_LOCAL_SYNC_FIELDS,
+        });
+        targetCluster = await db.clusters.get(resolvedClusterId);
+      }
+
+      const targetLocation = targetCluster.location || fallbackLocation;
+      const targetGlobalClusterId = targetCluster.globalClusterId ?? null;
+      const affectedClusterIds = new Set([resolvedClusterId]);
+
+      for (const photo of photos) {
+        if (photo.clusterId === resolvedClusterId) continue;
+        if (photo.clusterId != null) affectedClusterIds.add(photo.clusterId);
+
+        const oldLocation = photo.location || null;
+        const locationChanged = isLocDifferent(oldLocation, targetLocation);
+
+        const patch = {
+          clusterId: resolvedClusterId,
+          globalClusterId: targetGlobalClusterId,
+          location: targetLocation,
+          clearLocation: false,
+          clearCluster: false,
+          editedAt: now,
+        };
+
+        if (locationChanged) {
+          if (!photo.isLocationEdited) {
+            patch.originalLatitude = oldLocation?.latitude ?? null;
+            patch.originalLongitude = oldLocation?.longitude ?? null;
+            patch.originalLocationName = oldLocation?.locationName ?? null;
+          }
+          patch.isLocationEdited = true;
+        }
+
+        await db.photos.update(photo.localPhotoId, withPendingVersion(photo, patch));
+        movedCount += 1;
+      }
+
+      for (const cid of affectedClusterIds) {
+        await recalcClusterStats(cid);
+      }
+    });
+
+    notifyRepositoryChanged();
+    syncScheduler.scheduleSync();
+    return { clusterId: resolvedClusterId, movedCount };
+  },
+
+  /**
+   * Update the cover thumbnail of an existing leaf cluster.
+   */
+  updateClusterThumbnail: async (localClusterId, thumbnailPhotoId) => {
+    if (!localClusterId || thumbnailPhotoId == null) return false;
+    let updated = false;
+
+    await db.transaction('rw', [db.photos, db.clusters], async () => {
+      const cluster = await db.clusters.get(localClusterId);
+      if (!cluster || cluster.isDeleted) return;
+
+      const matches = await resolvePhotosByIds([thumbnailPhotoId]);
+      const targetPhoto = matches[0];
+      if (!targetPhoto || targetPhoto.isDeleted) return;
+
+      await db.clusters.update(
+        localClusterId,
+        withPendingVersion(cluster, {
+          thumbnailId: targetPhoto.localPhotoId,
+        })
+      );
+      updated = true;
+    });
+
+    if (updated) {
+      notifyRepositoryChanged();
+      syncScheduler.scheduleSync();
+    }
+    return updated;
+  },
 };
 
 export default localPhotoRepository;
