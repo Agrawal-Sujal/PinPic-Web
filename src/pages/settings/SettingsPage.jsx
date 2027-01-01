@@ -87,15 +87,9 @@ export const SettingsPage = () => {
             <span className="text-pinpic-text-secondary-light font-medium">Username</span>
             <span className="font-semibold">@{user?.username || '—'}</span>
           </div>
-          <div className="flex items-center justify-between text-xs py-1.5 border-b border-pinpic-border-light/60 dark:border-pinpic-outline-dark/60">
+          <div className="flex items-center justify-between text-xs py-1.5">
             <span className="text-pinpic-text-secondary-light font-medium">Email</span>
             <span className="font-semibold">{user?.email || '—'}</span>
-          </div>
-          <div className="flex items-center justify-between text-xs py-1.5">
-            <span className="text-pinpic-text-secondary-light font-medium">User ID</span>
-            <span className="font-mono text-[11px] text-pinpic-text-secondary-light truncate max-w-[180px]">
-              {user?.userId || '—'}
-            </span>
           </div>
         </div>
 
