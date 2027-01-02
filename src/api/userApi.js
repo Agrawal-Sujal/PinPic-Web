@@ -65,5 +65,10 @@ export const userApi = {
     const response = await api.post('/profile-photo/confirm-upload', { s3Key });
     return response.data;
   },
+
+  deleteAccount: async () => {
+    const response = await api.delete('/users/account');
+    return response.data;
+  },
 };
 
