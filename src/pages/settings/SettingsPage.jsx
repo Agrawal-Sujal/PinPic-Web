@@ -1,19 +1,22 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Moon, Sun, Monitor, LogOut, Shield, Info } from 'lucide-react';
+import { ArrowLeft, Moon, Sun, Monitor, LogOut, Trash2, Info } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 
 export const SettingsPage = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, deleteAccount } = useAuth();
   const { themeMode, setThemeMode } = useTheme();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const handleLogout = async () => {
-    if (isLoggingOut) return;
+    if (isLoggingOut || isDeleting) return;
     if (window.confirm('Are you sure you want to log out of PinPic?')) {
       try {
         setIsLoggingOut(true);
@@ -27,6 +30,27 @@ export const SettingsPage = () => {
       } finally {
         setIsLoggingOut(false);
       }
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (isDeleting) return;
+    setDeleteError('');
+    try {
+      setIsDeleting(true);
+      await deleteAccount();
+      showToast('Your account has been deleted', 'info');
+      navigate('/login', { replace: true });
+    } catch (err) {
+      console.error('Delete account error:', err);
+      const message =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        'Failed to delete account. Please try again.';
+      setDeleteError(message);
+      showToast(message, 'error');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -109,13 +133,88 @@ export const SettingsPage = () => {
         {/* Logout CTA */}
         <button
           onClick={handleLogout}
-          disabled={isLoggingOut}
+          disabled={isLoggingOut || isDeleting}
           className="w-full py-3.5 px-4 rounded-2xl bg-red-500/10 hover:bg-red-500/20 disabled:opacity-50 text-red-500 border border-red-500/20 font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:cursor-not-allowed"
         >
           <LogOut className="w-4 h-4" />
           <span>{isLoggingOut ? 'Logging Out...' : 'Log Out'}</span>
         </button>
+
+        {/* Danger Zone: Delete Account */}
+        <div className="bg-red-500/5 dark:bg-red-500/10 p-5 rounded-3xl border border-red-500/20 space-y-3">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-red-500">
+              Danger Zone
+            </h3>
+            <p className="text-xs text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark mt-1">
+              Permanently delete your account, profile, photos, and clusters. This action cannot be undone.
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              setDeleteError('');
+              setShowDeleteModal(true);
+            }}
+            disabled={isLoggingOut || isDeleting}
+            className="w-full py-3 px-4 rounded-2xl bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Delete Account</span>
+          </button>
+        </div>
       </div>
+
+      {/* Delete Account Confirmation Modal */}
+      {showDeleteModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-title"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-pinpic-surface-light dark:bg-pinpic-surface-container-dark border border-pinpic-border-light dark:border-pinpic-outline-dark p-6 shadow-xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-full bg-red-500/10 text-red-500">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <h2 id="delete-account-title" className="text-lg font-bold">
+                Delete Account?
+              </h2>
+            </div>
+            <p className="text-sm text-pinpic-text-secondary-light dark:text-pinpic-text-secondary-dark leading-relaxed">
+              This will permanently delete your PinPic account, including all your uploaded photos, clusters, followers, and profile data. This action cannot be undone.
+            </p>
+            {deleteError && (
+              <p className="text-xs font-medium text-red-500 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
+                {deleteError}
+              </p>
+            )}
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isDeleting) {
+                    setShowDeleteModal(false);
+                    setDeleteError('');
+                  }
+                }}
+                disabled={isDeleting}
+                className="flex-1 py-2.5 px-4 rounded-xl border border-pinpic-border-light dark:border-pinpic-outline-dark text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                disabled={isDeleting}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-red-500 hover:bg-red-600 text-white text-sm font-bold disabled:opacity-50 transition-colors"
+              >
+                {isDeleting ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

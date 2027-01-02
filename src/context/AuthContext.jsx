@@ -154,6 +154,11 @@ export const AuthProvider = ({ children }) => {
     notifyRepositoryChanged();
   };
 
+  const deleteAccount = async () => {
+    await userApi.deleteAccount();
+    await logout();
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -168,6 +173,7 @@ export const AuthProvider = ({ children }) => {
         setUsername,
         completeOnboarding,
         logout,
+        deleteAccount,
         refreshProfile,
         isAuthenticated: !!token,
       }}
