@@ -69,13 +69,12 @@ export const AuthProvider = ({ children }) => {
     initAuth();
   }, [token, refreshProfile]);
 
-  const login = async (email, password) => {
-    const data = await authApi.login({ email, password });
-    if (data.jwt) {
+  const applyAuthData = useCallback((data, fallbackEmail) => {
+    if (data?.jwt) {
       localStorage.setItem('pinpic_jwt_token', data.jwt);
       const initialUser = {
         userId: data.userId,
-        email: data.emailId || email,
+        email: data.emailId || fallbackEmail,
         username: data.username,
         pictureUrl: data.profileUrl,
       };
@@ -85,12 +84,25 @@ export const AuthProvider = ({ children }) => {
       setToken(data.jwt);
     }
     return data;
+  }, []);
+
+  const login = async (email, password) => {
+    const data = await authApi.login({ email, password });
+    return applyAuthData(data, email);
+  };
+
+  const googleSignIn = async (idToken) => {
+    const data = await authApi.googleSignIn(idToken);
+    return applyAuthData(data);
+  };
+
+  const verifyEmail = async (email, code) => {
+    const data = await authApi.verifyEmail(email, code);
+    return applyAuthData(data, email);
   };
 
   const register = async (name, email, password) => {
-    await authApi.register({ name, email, password });
-    // After register, perform login directly
-    return await login(email, password);
+    return await authApi.register({ name, email, password });
   };
 
   const setUsername = async (newUsername) => {
@@ -150,6 +162,8 @@ export const AuthProvider = ({ children }) => {
         loading,
         hasCompletedOnboarding,
         login,
+        googleSignIn,
+        verifyEmail,
         register,
         setUsername,
         completeOnboarding,

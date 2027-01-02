@@ -7,6 +7,9 @@ import LoadingSpinner from './components/common/LoadingSpinner';
 // Pages
 import Login from './pages/auth/Login';
 import SignUp from './pages/auth/SignUp';
+import VerifyEmail from './pages/auth/VerifyEmail';
+import ForgotPassword from './pages/auth/ForgotPassword';
+import ResetPassword from './pages/auth/ResetPassword';
 import UsernameSetup from './pages/auth/UsernameSetup';
 import MapPage from './pages/map/MapPage';
 import OtherUserMapPage from './pages/map/OtherUserMapPage';
@@ -77,6 +80,9 @@ export function App() {
         path="/signup"
         element={isAuthenticated ? <Navigate to="/map" replace /> : <SignUp />}
       />
+      <Route path="/verify-email" element={<VerifyEmail />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
 
       {/* Username Setup */}
       <Route
